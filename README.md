@@ -42,4 +42,6 @@ cargo build -p difft
 
 ## License
 
-Difft is a fork of [Zed](https://github.com/zed-industries/zed) and keeps its licenses: GPL-3.0-or-later, with Apache-2.0 components where marked. It is not affiliated with Zed Industries.
+Difft is a modified version of [Zed](https://github.com/zed-industries/zed), forked in December 2026. The git history records every change. It keeps Zed's licenses: GPL-3.0-or-later ([LICENSE-GPL](./LICENSE-GPL)), with Apache-2.0 components ([LICENSE-APACHE](./LICENSE-APACHE)) where marked in each crate's `Cargo.toml`.
+
+Difft is not affiliated with or endorsed by Zed Industries. "Zed" is their trademark.
