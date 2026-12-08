@@ -1,0 +1,28 @@
+# Sending reviews
+
+**Send Review** (`Cmd-Enter`) sends your comments to an agent. **Copy Review** copies them as Markdown.
+
+## Send to a program
+
+Difft writes the review to the program's stdin:
+
+```json
+"review_export": {
+  "command": { "program": "my-agent", "args": ["review"], "format": "markdown" }
+}
+```
+
+`format` is `markdown` or `json`. The program runs with `DIFFT_REPO_ROOT` and `DIFFT_WORKTREE_ROOT` set. Comments are cleared when it exits with status 0, and kept otherwise.
+
+## Choose where reviews go
+
+```json
+"review_export": { "target": "auto" }
+```
+
+| `target` | Sends to |
+| --- | --- |
+| `auto` | `command` if set, otherwise [T3 Code](./t3-code.md) |
+| `command` | `command` only |
+| `t3` | T3 Code only |
+| `none` | Nowhere. Hides Send Review |

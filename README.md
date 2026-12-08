@@ -1,52 +1,45 @@
-> [!IMPORTANT]
-> Remove this line to confirm you've reviewed this PR before submitting.
-# Difft
+<p align="center">
+  <img src="./docs/difft/logo.svg" width="80" height="80" alt="Difft logo" />
+</p>
 
-[![CI](https://github.com/timhagel/zed-diff/actions/workflows/run_tests.yml/badge.svg)](https://github.com/timhagel/zed-diff/actions/workflows/run_tests.yml)
+<h1 align="center">Difft</h1>
 
-Difft is a stripped-down [Zed](https://zed.dev) fork focused on reviewing T3 Code worktrees. It keeps the editor and git/diff tooling, drops the built-in agent UI, and wires diffs into T3 threads.
+<p align="center">A diff reviewer with language servers, built on Zed.</p>
 
-Fork: [timhagel/zed-diff](https://github.com/timhagel/zed-diff) (from [zed-industries/zed](https://github.com/zed-industries/zed)).
+<p align="center">
+  <a href="./docs/difft/install.md">Install</a> ·
+  <a href="./docs/difft/reviewing.md">Reviewing</a> ·
+  <a href="./docs/difft/sending-reviews.md">Sending reviews</a>
+</p>
 
-## What it adds
+Difft opens a branch's changes as one diff, with go-to-definition, diagnostics, and formatting from your language servers. Comment on any line, then send the comments to your coding agent.
 
-- **T3 thread switcher** in the title bar, listing T3 projects and their threads. Choosing a thread opens that worktree.
-- **Pinned “Changes since &lt;base&gt;”** tab for the active repository.
-- **Send Review / Copy Review** on branch and project diffs, with delivery to T3 (`t3 thread send`) or a configured command.
-- **Hide test files** in diffs (`git_panel.hide_test_files_diff`), with a toolbar toggle.
-- Defaults tuned for this fork (for example Sign In is off in the title bar).
+## What you get
 
-## Shortcuts
+- **The whole branch in one tab.** Every repository gets a pinned diff against its base branch.
+- **Real code intelligence.** Language servers, linters, and formatters work inside the diff.
+- **Inline comments.** Comment on a line or a range, then send them all with `Cmd-Enter`.
+- **Any agent.** Reviews go to any program on stdin, as Markdown or JSON. [T3 Code](./docs/difft/t3-code.md) support is built in.
+- **Fast worktree switching.** `Cmd-K` jumps between worktrees and agent threads.
 
-| Shortcut | Action |
-| --- | --- |
-| `Cmd-K` | Open the T3 threads list |
-| `Cmd-Enter` | Send review comments from a focused diff |
+## Install
 
-## Config and data
-
-Difft uses its own paths so settings survive rebuilds:
-
-| Kind | Path |
-| --- | --- |
-| Settings / keymap | `~/.config/difft/` |
-| Application data | `~/Library/Application Support/Difft/` (macOS) |
-
-LSP and language settings can be copied from vanilla Zed’s `~/.config/zed/settings.json` into `~/.config/difft/settings.json`.
-
-## Building
-
-Same as upstream Zed for your platform:
-
-- [macOS](./docs/src/development/macos.md)
-- [Linux](./docs/src/development/linux.md)
-- [Windows](./docs/src/development/windows.md)
+Difft is built from source. Follow Zed's setup for [macOS](./docs/src/development/macos.md), [Linux](./docs/src/development/linux.md), or [Windows](./docs/src/development/windows.md), then:
 
 ```sh
 cargo build -p difft
 ./target/debug/difft
 ```
 
-## Licensing
+[Install](./docs/difft/install.md) covers settings paths and reusing your Zed language servers.
 
-Difft inherits Zed’s licensing: primarily GPL-3.0-or-later, with Apache-2.0 components where marked. See upstream license docs and `script/licenses/` for dependency license handling.
+## Documentation
+
+- [Install](./docs/difft/install.md)
+- [Reviewing](./docs/difft/reviewing.md)
+- [Sending reviews](./docs/difft/sending-reviews.md)
+- [T3 Code](./docs/difft/t3-code.md)
+
+## License
+
+Difft is a fork of [Zed](https://github.com/zed-industries/zed) and keeps its licenses: GPL-3.0-or-later, with Apache-2.0 components where marked. It is not affiliated with Zed Industries.
