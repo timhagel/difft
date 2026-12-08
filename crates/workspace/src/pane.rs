@@ -2712,6 +2712,15 @@ impl Pane {
         }
     }
 
+    /// Pins the item if it is in this pane and not already pinned.
+    pub fn pin_item(&mut self, item_id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ix) = self.items.iter().position(|item| item.item_id() == item_id)
+            && !self.is_tab_pinned(ix)
+        {
+            self.pin_tab_at(ix, window, cx);
+        }
+    }
+
     fn pin_tab_at(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.change_tab_pin_state(ix, PinOperation::Pin, window, cx);
     }
