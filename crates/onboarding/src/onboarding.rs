@@ -4,7 +4,7 @@ use fs::Fs;
 use gpui::{
     Action, AnyElement, App, AppContext, AsyncWindowContext, Context, Entity, EventEmitter,
     FocusHandle, Focusable, Global, IntoElement, KeyContext, Render, ScrollHandle, SharedString,
-    Subscription, Task, WeakEntity, Window, actions,
+    Subscription, Task, WeakEntity, Window, actions, img,
 };
 use notifications::status_toast::StatusToast;
 use schemars::JsonSchema;
@@ -282,23 +282,9 @@ impl Render for Onboarding {
                             .child(
                                 h_flex()
                                     .gap_4()
+                                    .child(img("images/difft_logo.png").size(rems(2.5)).flex_none())
                                     .child(
-                                        Icon::new(IconName::Diff)
-                                            .size(IconSize::Custom(rems(2.5)))
-                                            .into_any_element(),
-                                    )
-                                    .child(
-                                        v_flex()
-                                            .child(
-                                                Headline::new("Welcome to Difft")
-                                                    .size(HeadlineSize::Small),
-                                            )
-                                            .child(
-                                                Label::new("A fast native Git diff review tool")
-                                                    .color(Color::Muted)
-                                                    .size(LabelSize::Small)
-                                                    .italic(),
-                                            ),
+                                        Headline::new("Welcome to Difft").size(HeadlineSize::Small),
                                     ),
                             )
                             .child({

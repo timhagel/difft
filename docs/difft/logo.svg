@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>Difft</title>
+  <defs>
+    <linearGradient id="bg" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E212A"/>
+      <stop offset="55%" stop-color="#111319"/>
+      <stop offset="100%" stop-color="#090A0E"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="256" cy="0" r="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+      <stop offset="60%" stop-color="#FFFFFF" stop-opacity="0.015"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+    </linearGradient>
+    <linearGradient id="upper" x1="128" y1="104" x2="368" y2="252" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CBD5E1"/>
+      <stop offset="100%" stop-color="#8490A5"/>
+    </linearGradient>
+    <linearGradient id="lower" x1="152" y1="260" x2="400" y2="408" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DCE4F2"/>
+    </linearGradient>
+    <clipPath id="clip-upper">
+      <polygon points="0,0 512,0 512,213 0,287"/>
+    </clipPath>
+    <clipPath id="clip-lower">
+      <polygon points="0,301 512,227 512,512 0,512"/>
+    </clipPath>
+  </defs>
+
+  <path d="M256 0C398 0 434 0 473 39C512 78 512 114 512 256C512 398 512 434 473 473C434 512 398 512 256 512C114 512 78 512 39 473C0 434 0 398 0 256C0 114 0 78 39 39C78 0 114 0 256 0Z" fill="url(#bg)"/>
+  <path d="M256 0C398 0 434 0 473 39C512 78 512 114 512 256C512 398 512 434 473 473C434 512 398 512 256 512C114 512 78 512 39 473C0 434 0 398 0 256C0 114 0 78 39 39C78 0 114 0 256 0Z" fill="url(#sheen)"/>
+  <path d="M256 2C397 2 432.6 2 471.3 40.7C510 79.4 510 115 510 256C510 397 510 432.6 471.3 471.3C432.6 510 397 510 256 510C115 510 79.4 510 40.7 471.3C2 432.6 2 397 2 256C2 115 2 79.4 40.7 40.7C79.4 2 115 2 256 2Z" stroke="url(#rim)" stroke-width="4"/>
+
+  <g clip-path="url(#clip-upper)" transform="translate(-15, -3)">
+    <path fill-rule="evenodd" clip-rule="evenodd"
+      d="M128 120C128 111.163 135.163 104 144 104H238C323.052 104 388 168.948 388 256C388 343.052 323.052 408 238 408H144C135.163 408 128 400.837 128 392V120ZM194 168V344H236C287.915 344 322 308.915 322 256C322 203.085 287.915 168 236 168H194Z"
+      fill="url(#upper)"/>
+  </g>
+
+  <g clip-path="url(#clip-lower)" transform="translate(15, 3)">
+    <path fill-rule="evenodd" clip-rule="evenodd"
+      d="M128 120C128 111.163 135.163 104 144 104H238C323.052 104 388 168.948 388 256C388 343.052 323.052 408 238 408H144C135.163 408 128 400.837 128 392V120ZM194 168V344H236C287.915 344 322 308.915 322 256C322 203.085 287.915 168 236 168H194Z"
+      fill="url(#lower)"/>
+  </g>
+</svg>

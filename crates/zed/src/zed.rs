@@ -183,6 +183,8 @@ actions!(
 
 pub fn init(cx: &mut App) {
     #[cfg(target_os = "macos")]
+    set_macos_app_icon(ReleaseChannel::global(cx));
+    #[cfg(target_os = "macos")]
     cx.on_action(|_: &Hide, cx| cx.hide());
     #[cfg(target_os = "macos")]
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
@@ -1349,20 +1351,47 @@ fn initialize_pane(
     });
 }
 
+fn app_icon_bytes(release_channel: ReleaseChannel) -> &'static [u8] {
+    match release_channel {
+        ReleaseChannel::Dev => include_bytes!("../resources/app-icon-dev.png").as_slice(),
+        ReleaseChannel::Nightly => include_bytes!("../resources/app-icon-nightly.png").as_slice(),
+        ReleaseChannel::Preview => include_bytes!("../resources/app-icon-preview.png").as_slice(),
+        ReleaseChannel::Stable => include_bytes!("../resources/app-icon.png").as_slice(),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn set_macos_app_icon(release_channel: ReleaseChannel) {
+    use objc2::{AnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::{NSBundle, NSData};
+
+    if NSBundle::mainBundle()
+        .bundlePath()
+        .to_string()
+        .ends_with(".app")
+    {
+        return;
+    }
+
+    let Some(main_thread_marker) = MainThreadMarker::new() else {
+        return;
+    };
+    let data = NSData::with_bytes(app_icon_bytes(release_channel));
+    if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+        let app = NSApplication::sharedApplication(main_thread_marker);
+        unsafe {
+            app.setApplicationIconImage(Some(&image));
+        }
+    }
+}
+
 fn open_about_window(cx: &mut App) {
     fn about_window_icon(release_channel: ReleaseChannel) -> Arc<Image> {
-        let bytes = match release_channel {
-            ReleaseChannel::Dev => include_bytes!("../resources/app-icon-dev.png").as_slice(),
-            ReleaseChannel::Nightly => {
-                include_bytes!("../resources/app-icon-nightly.png").as_slice()
-            }
-            ReleaseChannel::Preview => {
-                include_bytes!("../resources/app-icon-preview.png").as_slice()
-            }
-            ReleaseChannel::Stable => include_bytes!("../resources/app-icon.png").as_slice(),
-        };
-
-        Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()))
+        Arc::new(Image::from_bytes(
+            ImageFormat::Png,
+            app_icon_bytes(release_channel).to_vec(),
+        ))
     }
 
     struct AboutWindow {
