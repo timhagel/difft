@@ -849,9 +849,9 @@ impl ToolbarItemView for BranchDiffToolbar {
         self.review_export.update(cx, |review_export, cx| {
             review_export.set_diff(diff, is_local, cx)
         });
-        self._branch_diff_observation = branch_diff.as_ref().map(|branch_diff| {
-            cx.observe(branch_diff, |_, _, cx| cx.notify())
-        });
+        self._branch_diff_observation = branch_diff
+            .as_ref()
+            .map(|branch_diff| cx.observe(branch_diff, |_, _, cx| cx.notify()));
         self.branch_diff = branch_diff.map(|entity| entity.downgrade());
         if self.branch_diff.is_some() {
             ToolbarItemLocation::PrimaryRight
@@ -1010,19 +1010,8 @@ impl Render for BranchDiffToolbar {
                 )
             })
             .child(Divider::vertical())
-            .when(hidden_test_file_count > 0, |this| {
-                this.child(
-                    Label::new(format!(
-                        "{} test file{} hidden",
-                        hidden_test_file_count,
-                        if hidden_test_file_count == 1 { "" } else { "s" }
-                    ))
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-                )
-            })
             .child(
-                render_hide_test_files_button(hide_test_files)
+                render_hide_test_files_button(hide_test_files, hidden_test_file_count)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_hide_test_files(cx))),
             )
     }
@@ -1532,7 +1521,9 @@ mod tests {
             controller.set_diff(Some(diff.clone()), true, cx)
         });
         diff.update(cx, |diff, cx| diff.set_repo(None, cx));
-        controller.update(cx, |controller, _cx| controller.clear_resolved_target_for_test());
+        controller.update(cx, |controller, _cx| {
+            controller.clear_resolved_target_for_test()
+        });
         controller.read_with(cx, |controller, _| assert!(controller.target().is_none()));
 
         diff.update(cx, |diff, cx| diff.set_repo(Some(repository), cx));

@@ -792,9 +792,9 @@ impl ToolbarItemView for ProjectDiffToolbar {
         self.review_export.update(cx, |review_export, cx| {
             review_export.set_diff(diff, is_local, cx)
         });
-        self._project_diff_observation = project_diff.as_ref().map(|project_diff| {
-            cx.observe(project_diff, |_, _, cx| cx.notify())
-        });
+        self._project_diff_observation = project_diff
+            .as_ref()
+            .map(|project_diff| cx.observe(project_diff, |_, _, cx| cx.notify()));
         self.project_diff = project_diff.map(|entity| entity.downgrade());
         if self.project_diff.is_some() {
             ToolbarItemLocation::PrimaryRight
@@ -986,35 +986,27 @@ impl Render for ProjectDiffToolbar {
                     })),
             )
             .child(Divider::vertical())
-            .when(hidden_test_file_count > 0, |el| {
-                el.child(
-                    Label::new(format!(
-                        "{} test file{} hidden",
-                        hidden_test_file_count,
-                        if hidden_test_file_count == 1 { "" } else { "s" }
-                    ))
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-                )
-            })
             .child(
-                render_hide_test_files_button(hide_test_files)
+                render_hide_test_files_button(hide_test_files, hidden_test_file_count)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_hide_test_files(cx))),
             )
     }
 }
 
-pub(crate) fn render_hide_test_files_button(hide_test_files: bool) -> Button {
-    Button::new(
-        "hide-test-files",
-        if hide_test_files {
-            "Show Test Files"
-        } else {
-            "Hide Test Files"
-        },
-    )
-    .toggle_state(hide_test_files)
-    .tooltip(Tooltip::text("Hide test files in this diff"))
+pub(crate) fn render_hide_test_files_button(
+    hide_test_files: bool,
+    hidden_test_file_count: usize,
+) -> IconButton {
+    let tooltip = match (hide_test_files, hidden_test_file_count) {
+        (false, _) => "Hide Test Files".to_string(),
+        (true, 0) => "Show Test Files".to_string(),
+        (true, 1) => "Show 1 Hidden Test File".to_string(),
+        (true, count) => format!("Show {count} Hidden Test Files"),
+    };
+    IconButton::new("hide-test-files", IconName::FilterFunnel)
+        .icon_size(IconSize::Small)
+        .toggle_state(hide_test_files)
+        .tooltip(Tooltip::text(tooltip))
 }
 
 pub(crate) fn toggle_hide_test_files_setting(workspace: &WeakEntity<Workspace>, cx: &mut App) {
