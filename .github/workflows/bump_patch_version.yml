@@ -65,7 +65,7 @@ jobs:
     - id: bump-version
       name: bump_patch_version::run_bump_patch_version::bump_version
       run: |
-        version="$(cargo set-version -p zed --bump patch 2>&1 | sed 's/.* //')"
+        version="$(cargo set-version -p difft --bump patch 2>&1 | sed 's/.* //')"
         echo "version=$version" >> "$GITHUB_OUTPUT"
     - id: commit
       name: steps::bot_commit

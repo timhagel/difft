@@ -182,7 +182,7 @@ function UploadToSentry {
     Write-Output "Uploading zed debug symbols to sentry..."
     for ($i = 1; $i -le 3; $i++) {
         try {
-            sentry-cli debug-files upload --include-sources --wait -p zed -o zed-dev $CargoOutDir
+            sentry-cli debug-files upload --include-sources --wait -p difft -o zed-dev $CargoOutDir
             break
         }
         catch {
