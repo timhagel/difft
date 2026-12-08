@@ -2,17 +2,16 @@ use crate::{
     branch_picker,
     diff_multibuffer::DiffMultibuffer,
     git_panel::GitStatusEntry,
+    git_panel_settings::GitPanelSettings,
     project_diff::{
         self, CompareWithBranch, DeployBranchDiff, ProjectDiff, ReviewDiff,
-        render_send_review_to_agent_button,
+        copy_review_comments_to_clipboard, render_copy_review_button,
+        render_hide_test_files_button, toggle_hide_test_files_setting,
     },
+    review_export::{ReviewExportController, render_send_review_button},
 };
-use agent_settings::AgentSettings;
 use anyhow::{Context as _, Result, anyhow};
-use editor::{
-    Addon, Editor, EditorEvent, HiddenDiffHunkRenderer, SplittableEditor,
-    actions::SendReviewToAgent,
-};
+use editor::{Addon, Editor, EditorEvent, HiddenDiffHunkRenderer, SplittableEditor};
 use git::{repository::DiffType, status::FileStatus};
 use gpui::{
     Action, App, AppContext as _, Entity, EventEmitter, FocusHandle, Focusable, Render,
@@ -26,7 +25,7 @@ use project::{
         diff_buffer_list::{self, DiffBase},
     },
 };
-use settings::{GitDiffBaseSetting, Settings};
+use settings::{GitDiffBaseSetting, Settings, SettingsStore};
 use std::{
     any::{Any, TypeId},
     sync::Arc,
@@ -51,6 +50,7 @@ pub struct BranchDiff {
     project: Entity<Project>,
     workspace: WeakEntity<Workspace>,
     _diff_event_subscription: Subscription,
+    _diff_observation: Subscription,
 }
 
 struct BranchDiffAddon {
@@ -108,18 +108,12 @@ impl BranchDiff {
                         ProjectDiff::deploy_at(workspace, None, window, cx);
                         return;
                     };
-                    let branch_diff =
-                        if git_store.read(cx).diff_base() == GitDiffBaseSetting::DefaultBranch {
-                            Some(git_store.update(cx, |git_store, cx| {
-                                git_store.ensure_display_diff(
-                                    intended_repo.clone(),
-                                    base_ref.clone(),
-                                    cx,
-                                )
-                            }))
-                        } else {
-                            None
-                        };
+                    let branch_diff = Self::display_diff_for_default_branch(
+                        &git_store,
+                        &intended_repo,
+                        &base_ref,
+                        cx,
+                    );
                     Self::deploy_branch_diff_with_base_ref(
                         workspace,
                         project,
@@ -193,6 +187,94 @@ impl BranchDiff {
                 cx,
             )
         });
+    }
+
+    fn display_diff_for_default_branch(
+        git_store: &Entity<project::git_store::GitStore>,
+        repository: &Entity<Repository>,
+        base_ref: &SharedString,
+        cx: &mut App,
+    ) -> Option<Entity<diff_buffer_list::DiffBufferList>> {
+        if git_store.read(cx).diff_base() != GitDiffBaseSetting::DefaultBranch {
+            return None;
+        }
+        Some(git_store.update(cx, |git_store, cx| {
+            git_store.ensure_display_diff(repository.clone(), base_ref.clone(), cx)
+        }))
+    }
+
+    /// Keeps the changes since the repository's default branch available as a
+    /// pinned tab, without stealing focus from whatever the user is doing.
+    pub(crate) fn pin_for_active_repository(
+        workspace: &mut Workspace,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        let project = workspace.project().clone();
+        let Some(repository) = project.read(cx).active_repository(cx) else {
+            return;
+        };
+        let default_branch = repository.update(cx, |repository, _| repository.default_branch(true));
+        let workspace_weak = cx.entity().downgrade();
+        window
+            .spawn(cx, async move |cx| {
+                let Some(base_ref) = default_branch.await?? else {
+                    return anyhow::Ok(());
+                };
+                workspace_weak.update_in(cx, |workspace, window, cx| {
+                    let existing = workspace.items_of_type::<Self>(cx).find(|item| {
+                        let item = item.read(cx);
+                        matches!(
+                            item.diff_base(cx),
+                            DiffBase::Merge { base_ref: existing_base_ref } if existing_base_ref == &base_ref
+                        ) && item
+                            .repo(cx)
+                            .is_some_and(|repo| repo.read(cx).id == repository.read(cx).id)
+                    });
+                    let pane = workspace.active_pane().clone();
+                    if let Some(existing) = existing {
+                        pane.update(cx, |pane, cx| {
+                            pane.pin_item(existing.item_id(), window, cx);
+                        });
+                        return;
+                    }
+
+                    let git_store = project.read(cx).git_store().clone();
+                    let branch_diff = Self::display_diff_for_default_branch(
+                        &git_store,
+                        &repository,
+                        &base_ref,
+                        cx,
+                    );
+                    let workspace_handle = cx.entity();
+                    let item = cx.new(|cx| {
+                        Self::new_with_base_ref(
+                            project,
+                            workspace_handle,
+                            base_ref,
+                            Some(repository),
+                            branch_diff,
+                            window,
+                            cx,
+                        )
+                    });
+                    item.update(cx, |item, cx| item.defer_refresh_until_visible(cx));
+                    pane.update(cx, |pane, cx| {
+                        pane.add_item_inner(
+                            Box::new(item.clone()),
+                            false,
+                            false,
+                            false,
+                            Some(0),
+                            window,
+                            cx,
+                        );
+                        pane.pin_item(item.item_id(), window, cx);
+                    });
+                })?;
+                Ok(())
+            })
+            .detach_and_log_err(cx);
     }
 
     pub(crate) fn deploy_branch_diff_with_base_ref(
@@ -331,6 +413,11 @@ impl BranchDiff {
         Self::from_diff(diff, project, workspace, cx)
     }
 
+    pub(crate) fn defer_refresh_until_visible(&self, cx: &mut Context<Self>) {
+        self.diff
+            .update(cx, |diff, _| diff.defer_refresh_until_visible());
+    }
+
     fn from_diff(
         diff: Entity<DiffMultibuffer>,
         project: Entity<Project>,
@@ -340,11 +427,13 @@ impl BranchDiff {
         let diff_event_subscription = cx.subscribe(&diff, |_, _, event: &EditorEvent, cx| {
             cx.emit(event.clone())
         });
+        let diff_observation = cx.observe(&diff, |_, _, cx| cx.notify());
         Self {
             diff,
             project,
             workspace: workspace.downgrade(),
             _diff_event_subscription: diff_event_subscription,
+            _diff_observation: diff_observation,
         }
     }
 
@@ -697,25 +786,47 @@ impl SerializableItem for BranchDiff {
 
 pub struct BranchDiffToolbar {
     branch_diff: Option<WeakEntity<BranchDiff>>,
+    workspace: WeakEntity<Workspace>,
+    review_export: Entity<ReviewExportController>,
+    _review_export_subscription: Subscription,
+    _branch_diff_observation: Option<Subscription>,
 }
 
 impl BranchDiffToolbar {
-    pub fn new(_cx: &mut Context<Self>) -> Self {
-        Self { branch_diff: None }
+    pub fn new(workspace: &Workspace, cx: &mut Context<Self>) -> Self {
+        let review_export = cx.new(|_| ReviewExportController::new(workspace.weak_handle()));
+        let review_export_subscription = cx.observe(&review_export, |_, _, cx| cx.notify());
+        cx.observe_global::<SettingsStore>(|_, cx| cx.notify())
+            .detach();
+        Self {
+            branch_diff: None,
+            workspace: workspace.weak_handle(),
+            review_export,
+            _review_export_subscription: review_export_subscription,
+            _branch_diff_observation: None,
+        }
+    }
+
+    fn toggle_hide_test_files(&mut self, cx: &mut Context<Self>) {
+        toggle_hide_test_files_setting(&self.workspace, cx);
+    }
+
+    pub(crate) fn send_review_comments(&mut self, cx: &mut Context<Self>) {
+        self.review_export
+            .update(cx, |review_export, cx| review_export.send(cx));
     }
 
     fn branch_diff(&self, _: &App) -> Option<Entity<BranchDiff>> {
         self.branch_diff.as_ref()?.upgrade()
     }
 
-    fn dispatch_action(&self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(branch_diff) = self.branch_diff(cx) {
-            branch_diff.focus_handle(cx).focus(window, cx);
-        }
-        let action = action.boxed_clone();
-        cx.defer(move |cx| {
-            cx.dispatch_action(action.as_ref());
-        })
+    fn copy_review_comments(&mut self, branch_diff: &Entity<BranchDiff>, cx: &mut Context<Self>) {
+        let comments = branch_diff
+            .read(cx)
+            .diff
+            .read(cx)
+            .review_comments_for_export(cx);
+        copy_review_comments_to_clipboard(cx, comments);
     }
 }
 
@@ -728,9 +839,20 @@ impl ToolbarItemView for BranchDiffToolbar {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> ToolbarItemLocation {
-        self.branch_diff = active_pane_item
-            .and_then(|item| item.act_as::<BranchDiff>(cx))
-            .map(|entity| entity.downgrade());
+        let branch_diff = active_pane_item.and_then(|item| item.act_as::<BranchDiff>(cx));
+        let diff = branch_diff
+            .as_ref()
+            .map(|branch_diff| branch_diff.read(cx).diff.clone());
+        let is_local = branch_diff
+            .as_ref()
+            .is_some_and(|branch_diff| branch_diff.read(cx).project.read(cx).is_local());
+        self.review_export.update(cx, |review_export, cx| {
+            review_export.set_diff(diff, is_local, cx)
+        });
+        self._branch_diff_observation = branch_diff.as_ref().map(|branch_diff| {
+            cx.observe(branch_diff, |_, _, cx| cx.notify())
+        });
+        self.branch_diff = branch_diff.map(|entity| entity.downgrade());
         if self.branch_diff.is_some() {
             ToolbarItemLocation::PrimaryRight
         } else {
@@ -758,17 +880,17 @@ impl Render for BranchDiffToolbar {
             .diff
             .read(cx)
             .total_review_comment_count();
+        let send_review_target = self.review_export.read(cx).target().cloned();
+        let is_sending_review = self.review_export.read(cx).is_sending();
         let (additions, deletions) = branch_diff
             .read(cx)
             .diff
             .read(cx)
             .calculate_changed_lines(cx);
-        let diff_base = branch_diff.read(cx).diff_base(cx).clone();
-        let DiffBase::Merge { base_ref } = diff_base else {
-            return div();
+        let merge_base_ref = match branch_diff.read(cx).diff_base(cx).clone() {
+            DiffBase::Merge { base_ref } => Some(base_ref),
+            DiffBase::Head | DiffBase::Index | DiffBase::Staged => None,
         };
-        let selected_base_ref = base_ref.clone();
-        let base_ref_label = format!("Base: {base_ref}");
         let repository = branch_diff.read(cx).repo(cx);
         let workspace = branch_diff.read(cx).workspace.clone();
         let project = branch_diff.read(cx).project.clone();
@@ -783,6 +905,8 @@ impl Render for BranchDiffToolbar {
         });
         let view_for_picker = branch_diff.downgrade();
 
+        let hidden_test_file_count = branch_diff.read(cx).diff.read(cx).hidden_test_file_count();
+        let hide_test_files = GitPanelSettings::get_global(cx).hide_test_files_diff;
         let is_multibuffer_empty = branch_diff
             .read(cx)
             .diff
@@ -790,16 +914,31 @@ impl Render for BranchDiffToolbar {
             .multibuffer()
             .read(cx)
             .is_empty();
-        let is_ai_enabled = AgentSettings::get_global(cx).enabled(cx);
-
-        let show_review_button = !is_multibuffer_empty && is_ai_enabled;
-
+        // Keep Copy/Send first so wrapping never clips them under the toolbar height.
         h_flex()
             .my_neg_1()
             .py_1()
             .gap_1p5()
             .flex_wrap()
             .justify_between()
+            .when(review_count > 0, |this| {
+                let branch_diff = branch_diff.clone();
+                this.child(
+                    render_copy_review_button(review_count, &focus_handle).on_click(cx.listener(
+                        move |this, _, _, cx| this.copy_review_comments(&branch_diff, cx),
+                    )),
+                )
+            })
+            .when_some(
+                send_review_target.filter(|_| review_count > 0),
+                |this, target| {
+                    this.child(
+                        render_send_review_button(review_count, &target, is_sending_review)
+                            .on_click(cx.listener(|this, _, _, cx| this.send_review_comments(cx))),
+                    )
+                },
+            )
+            .when(review_count > 0, |this| this.child(Divider::vertical()))
             .when(!is_multibuffer_empty, |this| {
                 this.child(DiffStat::new(
                     "branch-diff-stat",
@@ -807,98 +946,85 @@ impl Render for BranchDiffToolbar {
                     deletions as usize,
                 ))
             })
-            .child(Divider::vertical().ml_1())
-            .child(
-                PopoverMenu::new("branch-diff-base-branch-picker")
-                    .menu(move |window, cx| {
-                        let view_for_picker = view_for_picker.clone();
-                        let workspace_for_select = workspace.clone();
-                        let repository_for_select = repository.clone();
-                        let project = project.clone();
-                        let on_select = Arc::new(
-                            move |branch: git::repository::Branch,
-                                  window: &mut Window,
-                                  cx: &mut App| {
-                                let base_ref: SharedString = branch.name().to_owned().into();
-                                if uses_display_diff {
-                                    let Some(repository) = repository_for_select.clone() else {
-                                        return;
-                                    };
-                                    workspace_for_select
-                                        .update(cx, |workspace, cx| {
-                                            BranchDiff::deploy_branch_diff_with_base_ref(
-                                                workspace,
-                                                project.clone(),
-                                                repository,
-                                                base_ref,
-                                                None,
-                                                None,
-                                                window,
-                                                cx,
-                                            );
-                                        })
-                                        .ok();
-                                } else {
-                                    view_for_picker
-                                        .update(cx, |branch_diff, cx| {
-                                            branch_diff.set_merge_base(base_ref, cx);
-                                            cx.notify();
-                                        })
-                                        .ok();
-                                }
-                            },
-                        );
+            .when_some(merge_base_ref, |this, base_ref| {
+                let selected_base_ref = base_ref.clone();
+                let base_ref_label = format!("Base: {base_ref}");
+                this.child(Divider::vertical().ml_1()).child(
+                    PopoverMenu::new("branch-diff-base-branch-picker")
+                        .menu(move |window, cx| {
+                            let view_for_picker = view_for_picker.clone();
+                            let workspace_for_select = workspace.clone();
+                            let repository_for_select = repository.clone();
+                            let project = project.clone();
+                            let on_select = Arc::new(
+                                move |branch: git::repository::Branch,
+                                      window: &mut Window,
+                                      cx: &mut App| {
+                                    let base_ref: SharedString = branch.name().to_owned().into();
+                                    if uses_display_diff {
+                                        let Some(repository) = repository_for_select.clone() else {
+                                            return;
+                                        };
+                                        workspace_for_select
+                                            .update(cx, |workspace, cx| {
+                                                BranchDiff::deploy_branch_diff_with_base_ref(
+                                                    workspace,
+                                                    project.clone(),
+                                                    repository,
+                                                    base_ref,
+                                                    None,
+                                                    None,
+                                                    window,
+                                                    cx,
+                                                );
+                                            })
+                                            .ok();
+                                    } else {
+                                        view_for_picker
+                                            .update(cx, |branch_diff, cx| {
+                                                branch_diff.set_merge_base(base_ref, cx);
+                                                cx.notify();
+                                            })
+                                            .ok();
+                                    }
+                                },
+                            );
 
-                        Some(branch_picker::select_popover(
-                            workspace.clone(),
-                            repository.clone(),
-                            Some(selected_base_ref.clone()),
-                            on_select,
-                            window,
-                            cx,
-                        ))
-                    })
-                    .trigger_with_tooltip(
-                        Button::new("branch-diff-base-branch", base_ref_label).end_icon(
-                            Icon::new(IconName::ChevronDown)
-                                .size(IconSize::XSmall)
-                                .color(Color::Muted),
-                        ),
-                        Tooltip::text("Select Base Branch"),
-                    ),
-            )
-            .when(show_review_button, |this| {
-                let focus_handle = focus_handle.clone();
-                this.child(Divider::vertical()).child(
-                    Button::new("review-diff", "Review Diff")
-                        .start_icon(
-                            Icon::new(IconName::ZedAssistant)
-                                .size(IconSize::Small)
-                                .color(Color::Muted),
-                        )
-                        .tooltip(move |_, cx| {
-                            Tooltip::with_meta_in(
-                                "Review Diff",
-                                Some(&ReviewDiff),
-                                "Send this diff for your last agent to review.",
-                                &focus_handle,
+                            Some(branch_picker::select_popover(
+                                workspace.clone(),
+                                repository.clone(),
+                                Some(selected_base_ref.clone()),
+                                on_select,
+                                window,
                                 cx,
-                            )
+                            ))
                         })
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.dispatch_action(&ReviewDiff, window, cx);
-                        })),
+                        .trigger_with_tooltip(
+                            Button::new("branch-diff-base-branch", base_ref_label).end_icon(
+                                Icon::new(IconName::ChevronDown)
+                                    .size(IconSize::XSmall)
+                                    .color(Color::Muted),
+                            ),
+                            Tooltip::text("Select Base Branch"),
+                        ),
                 )
             })
-            .when(review_count > 0, |this| {
-                this.child(Divider::vertical()).child(
-                    render_send_review_to_agent_button(review_count, &focus_handle).on_click(
-                        cx.listener(|this, _, window, cx| {
-                            this.dispatch_action(&SendReviewToAgent, window, cx)
-                        }),
-                    ),
+            .child(Divider::vertical())
+            .when(hidden_test_file_count > 0, |this| {
+                this.child(
+                    Label::new(format!(
+                        "{} test file{} hidden",
+                        hidden_test_file_count,
+                        if hidden_test_file_count == 1 { "" } else { "s" }
+                    ))
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
                 )
             })
+            .child(
+                render_hide_test_files_button(hide_test_files)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_hide_test_files(cx))),
+            )
     }
 }
 
@@ -1259,5 +1385,223 @@ mod tests {
 
         assert_eq!(active_base_ref, "origin/main");
         assert_eq!(base_refs, vec!["origin/main", "topic"]);
+    }
+
+    #[gpui::test]
+    async fn test_pin_for_active_repository_adds_one_pinned_background_tab(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(
+            path!("/project"),
+            json!({
+                ".git": {},
+                "a.txt": "changed",
+            }),
+        )
+        .await;
+        let project = Project::test(fs.clone(), [path!("/project").as_ref()], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = multi_workspace.read_with(cx, |mw, _| mw.workspace().clone());
+        cx.run_until_parked();
+
+        for _ in 0..2 {
+            workspace.update_in(cx, |workspace, window, cx| {
+                BranchDiff::pin_for_active_repository(workspace, window, cx);
+            });
+            cx.run_until_parked();
+        }
+
+        workspace.update(cx, |workspace, cx| {
+            let pane = workspace.active_pane().read(cx);
+            assert_eq!(pane.items_len(), 1);
+            assert_eq!(pane.pinned_count(), 1);
+            assert!(
+                pane.active_item()
+                    .is_some_and(|item| item.act_as::<BranchDiff>(cx).is_some())
+            );
+        });
+    }
+
+    #[gpui::test]
+    async fn test_toolbar_can_be_attached_while_workspace_is_updating(cx: &mut TestAppContext) {
+        init_test(cx);
+
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(
+            path!("/project"),
+            json!({
+                ".git": {},
+                "a.txt": "changed",
+            }),
+        )
+        .await;
+        let project = Project::test(fs.clone(), [path!("/project").as_ref()], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = multi_workspace.read_with(cx, |mw, _| mw.workspace().clone());
+        cx.run_until_parked();
+
+        let workspace_handle = workspace.clone();
+        workspace.update_in(cx, |workspace, window, cx| {
+            let branch_diff = cx.new(|cx| {
+                BranchDiff::new_with_base_ref(
+                    project.clone(),
+                    workspace_handle.clone(),
+                    "topic".into(),
+                    project.read(cx).active_repository(cx),
+                    None,
+                    window,
+                    cx,
+                )
+            });
+            workspace.add_item_to_active_pane(
+                Box::new(branch_diff.clone()),
+                None,
+                true,
+                window,
+                cx,
+            );
+            let toolbar = cx.new(|cx| BranchDiffToolbar::new(workspace, cx));
+            toolbar.update(cx, |toolbar, cx| {
+                toolbar.set_active_pane_item(Some(&branch_diff), window, cx);
+            });
+        });
+    }
+
+    #[gpui::test]
+    async fn test_review_target_resolves_once_restored_diff_gets_its_repository(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+        cx.update(|cx| {
+            cx.update_global::<SettingsStore, _>(|store, cx| {
+                store.update_user_settings(cx, |settings| {
+                    settings.review_export = Some(settings::ReviewExportSettingsContent {
+                        target: Some(settings::ReviewExportTargetKind::Command),
+                        command: Some(settings::ReviewExportCommandContent {
+                            program: Some("true".into()),
+                            ..Default::default()
+                        }),
+                    });
+                });
+            });
+        });
+
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(
+            path!("/project"),
+            json!({
+                ".git": {},
+                "a.txt": "changed",
+            }),
+        )
+        .await;
+        let project = Project::test(fs.clone(), [path!("/project").as_ref()], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = multi_workspace.read_with(cx, |mw, _| mw.workspace().clone());
+        cx.run_until_parked();
+
+        let branch_diff = cx.update(|window, cx| {
+            cx.new(|cx| {
+                BranchDiff::new_with_base_ref(
+                    project.clone(),
+                    workspace.clone(),
+                    "topic".into(),
+                    None,
+                    None,
+                    window,
+                    cx,
+                )
+            })
+        });
+        let diff = branch_diff.read_with(cx, |branch_diff, _| branch_diff.diff.clone());
+        let repository = project
+            .read_with(cx, |project, cx| project.active_repository(cx))
+            .expect("test project should have an active repository");
+        // Start without a repository so the first resolve has nothing to send to.
+        // DiffBufferList status updates can refill an empty repo, so clear again
+        // after attaching the controller and assert the subscription recovers.
+        diff.update(cx, |diff, cx| diff.set_repo(None, cx));
+        let controller = cx.new(|_| ReviewExportController::new(workspace.downgrade()));
+        controller.update(cx, |controller, cx| {
+            controller.set_diff(Some(diff.clone()), true, cx)
+        });
+        diff.update(cx, |diff, cx| diff.set_repo(None, cx));
+        controller.update(cx, |controller, _cx| controller.clear_resolved_target_for_test());
+        controller.read_with(cx, |controller, _| assert!(controller.target().is_none()));
+
+        diff.update(cx, |diff, cx| diff.set_repo(Some(repository), cx));
+        cx.run_until_parked();
+        controller.read_with(cx, |controller, _| assert!(controller.target().is_some()));
+    }
+
+    #[gpui::test]
+    async fn test_set_diff_keeps_resolved_target_for_same_diff(cx: &mut TestAppContext) {
+        init_test(cx);
+        cx.update(|cx| {
+            cx.update_global::<SettingsStore, _>(|store, cx| {
+                store.update_user_settings(cx, |settings| {
+                    settings.review_export = Some(settings::ReviewExportSettingsContent {
+                        target: Some(settings::ReviewExportTargetKind::Command),
+                        command: Some(settings::ReviewExportCommandContent {
+                            program: Some("true".into()),
+                            ..Default::default()
+                        }),
+                    });
+                });
+            });
+        });
+
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(
+            path!("/project"),
+            json!({
+                ".git": {},
+                "a.txt": "changed",
+            }),
+        )
+        .await;
+        let project = Project::test(fs.clone(), [path!("/project").as_ref()], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = multi_workspace.read_with(cx, |mw, _| mw.workspace().clone());
+        cx.run_until_parked();
+
+        let branch_diff = cx.update(|window, cx| {
+            cx.new(|cx| {
+                BranchDiff::new_with_base_ref(
+                    project.clone(),
+                    workspace.clone(),
+                    "topic".into(),
+                    project.read(cx).active_repository(cx),
+                    None,
+                    window,
+                    cx,
+                )
+            })
+        });
+        let diff = branch_diff.read_with(cx, |branch_diff, _| branch_diff.diff.clone());
+        let controller = cx.new(|_| ReviewExportController::new(workspace.downgrade()));
+        controller.update(cx, |controller, cx| {
+            controller.set_diff(Some(diff.clone()), true, cx)
+        });
+        cx.run_until_parked();
+        let first_label = controller.read_with(cx, |controller, _| {
+            controller.target().map(|target| target.label())
+        });
+        assert!(first_label.is_some());
+
+        controller.update(cx, |controller, cx| {
+            controller.set_diff(Some(diff.clone()), true, cx)
+        });
+        let second_label = controller.read_with(cx, |controller, _| {
+            controller.target().map(|target| target.label())
+        });
+        assert_eq!(first_label, second_label);
     }
 }

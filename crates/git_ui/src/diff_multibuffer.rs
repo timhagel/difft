@@ -7,8 +7,8 @@ use anyhow::Result;
 use buffer_diff::BufferDiff;
 use collections::{HashMap, HashSet};
 use editor::{
-    EditorEvent, EditorSettings, SelectionEffects, SplittableEditor, actions::GoToHunk,
-    multibuffer_context_lines, scroll::Autoscroll,
+    EditorEvent, EditorSettings, ReviewCommentExport, SelectionEffects, SplittableEditor,
+    actions::GoToHunk, multibuffer_context_lines, scroll::Autoscroll,
 };
 use futures::{FutureExt as _, StreamExt as _, stream};
 use futures_lite::future::yield_now;
@@ -58,8 +58,10 @@ pub struct DiffMultibuffer {
     focus_handle: FocusHandle,
     pending_scroll: Option<PathKey>,
     review_comment_count: usize,
+    hidden_test_file_count: usize,
     empty_label: SharedString,
     _task: Task<Result<()>>,
+    refresh_deferred: bool,
     _subscription: Subscription,
 }
 
@@ -111,6 +113,9 @@ impl DiffMultibuffer {
             window,
             move |this, _git_store, event, window, cx| match event {
                 BranchDiffEvent::FileListChanged => {
+                    if this.refresh_deferred {
+                        return;
+                    }
                     this._task = window.spawn(cx, {
                         let this = cx.weak_entity();
                         async |cx| Self::refresh(this, cx).await
@@ -118,6 +123,9 @@ impl DiffMultibuffer {
                 }
                 BranchDiffEvent::DiffBaseChanged => {
                     this.pending_scroll.take();
+                    if this.refresh_deferred {
+                        return;
+                    }
                     this._task = window.spawn(cx, {
                         let this = cx.weak_entity();
                         async |cx| Self::refresh(this, cx).await
@@ -131,16 +139,20 @@ impl DiffMultibuffer {
         let mut was_tree_view = GitPanelSettings::get_global(cx).tree_view;
         let mut was_collapse_untracked_diff =
             GitPanelSettings::get_global(cx).collapse_untracked_diff;
+        let mut was_hide_test_files_diff = GitPanelSettings::get_global(cx).hide_test_files_diff;
         cx.observe_global_in::<SettingsStore>(window, move |this, window, cx| {
             let settings = GitPanelSettings::get_global(cx);
             let sort_by = settings.sort_by;
             let group_by = settings.group_by;
             let tree_view = settings.tree_view;
             let is_collapse_untracked_diff = settings.collapse_untracked_diff;
-            if sort_by != was_sort_by
-                || group_by != was_group_by
-                || tree_view != was_tree_view
-                || is_collapse_untracked_diff != was_collapse_untracked_diff
+            let is_hide_test_files_diff = settings.hide_test_files_diff;
+            if !this.refresh_deferred
+                && (sort_by != was_sort_by
+                    || group_by != was_group_by
+                    || tree_view != was_tree_view
+                    || is_collapse_untracked_diff != was_collapse_untracked_diff
+                    || is_hide_test_files_diff != was_hide_test_files_diff)
             {
                 this._task = {
                     window.spawn(cx, {
@@ -153,6 +165,7 @@ impl DiffMultibuffer {
             was_group_by = group_by;
             was_tree_view = tree_view;
             was_collapse_untracked_diff = is_collapse_untracked_diff;
+            was_hide_test_files_diff = is_hide_test_files_diff;
         })
         .detach();
 
@@ -170,13 +183,23 @@ impl DiffMultibuffer {
             buffer_subscriptions: Default::default(),
             pending_scroll: None,
             review_comment_count: 0,
+            hidden_test_file_count: 0,
             empty_label: empty_label.into(),
             _task: task,
+            refresh_deferred: false,
             _subscription: Subscription::join(
                 branch_diff_subscription,
                 Subscription::join(editor_subscription, review_comment_subscription),
             ),
         }
+    }
+
+    /// Skips loading the diff's buffers until the view is first rendered, so an
+    /// item that is added in the background doesn't pay for opening every
+    /// changed file (and starting their language servers) up front.
+    pub(crate) fn defer_refresh_until_visible(&mut self) {
+        self.refresh_deferred = true;
+        self._task = Task::ready(Ok(()));
     }
 
     pub(crate) fn diff_base<'a>(&'a self, cx: &'a App) -> &'a DiffBase {
@@ -273,6 +296,26 @@ impl DiffMultibuffer {
     /// Returns the total count of review comments across all hunks/files.
     pub(crate) fn total_review_comment_count(&self) -> usize {
         self.review_comment_count
+    }
+
+    pub(crate) fn hidden_test_file_count(&self) -> usize {
+        self.hidden_test_file_count
+    }
+
+    pub(crate) fn review_comments_for_export(&self, cx: &App) -> Vec<ReviewCommentExport> {
+        self.editor
+            .read(cx)
+            .rhs_editor()
+            .read(cx)
+            .review_comments_for_export(cx)
+    }
+
+    pub(crate) fn remove_review_comments(&self, ids: &[usize], cx: &mut Context<Self>) {
+        self.editor.update(cx, |editor, cx| {
+            editor.rhs_editor().update(cx, |editor, cx| {
+                editor.remove_review_comments(ids, cx);
+            })
+        });
     }
 
     /// Returns a reference to the splittable editor.
@@ -600,7 +643,7 @@ impl DiffMultibuffer {
 
     #[instrument(skip(this, cx))]
     pub(crate) async fn refresh(this: WeakEntity<Self>, cx: &mut AsyncWindowContext) -> Result<()> {
-        let (entries, list_was_loading) = this.update(cx, |this, cx| {
+        let (entries, list_was_loading, hidden_test_file_count) = this.update(cx, |this, cx| {
             let (repo, buffers_to_load, list_was_loading) =
                 this.branch_diff.update(cx, |branch_diff, cx| {
                     let load_buffers = branch_diff.load_buffers(cx);
@@ -618,11 +661,17 @@ impl DiffMultibuffer {
                 .map(|(buffer_snapshot, path_key)| (path_key.clone(), buffer_snapshot.remote_id()))
                 .collect::<HashMap<_, _>>();
 
+            let hide_test_files = GitPanelSettings::get_global(cx).hide_test_files_diff;
+            let mut hidden_test_file_count = 0;
             let mut entries = BTreeMap::new();
             let mut live_repo_paths = HashSet::default();
             if let Some(repo) = repo {
                 let repo = repo.read(cx);
                 for diff_buffer in buffers_to_load {
+                    if hide_test_files && is_test_file_path(&diff_buffer.repo_path) {
+                        hidden_test_file_count += 1;
+                        continue;
+                    }
                     live_repo_paths.insert(diff_buffer.repo_path.clone());
                     let path_key = project_diff_path_key(
                         &repo,
@@ -660,7 +709,7 @@ impl DiffMultibuffer {
             this.buffer_subscriptions
                 .retain(|repo_path, _| live_repo_paths.contains(repo_path));
 
-            (entries, list_was_loading)
+            (entries, list_was_loading, hidden_test_file_count)
         })?;
 
         let mut buffers_to_fold = Vec::new();
@@ -702,6 +751,7 @@ impl DiffMultibuffer {
             }
         }
         this.update(cx, |this, cx| {
+            this.hidden_test_file_count = hidden_test_file_count;
             if !buffers_to_fold.is_empty() {
                 this.editor.update(cx, |editor, cx| {
                     editor
@@ -886,10 +936,30 @@ impl Focusable for DiffMultibuffer {
 }
 
 impl Render for DiffMultibuffer {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.refresh_deferred {
+            self.refresh_deferred = false;
+            self._task = window.spawn(cx, {
+                let this = cx.weak_entity();
+                async |cx| Self::refresh(this, cx).await
+            });
+        }
         let is_empty = self.multibuffer.read(cx).is_empty();
         let is_loading = self.branch_diff.read(cx).is_tree_base_loading() || !self._task.is_ready();
-        let empty_label = self.empty_label.clone();
+        let empty_label = if self.hidden_test_file_count > 0 {
+            SharedString::from(format!(
+                "{} \u{00b7} {} test file{} hidden",
+                self.empty_label,
+                self.hidden_test_file_count,
+                if self.hidden_test_file_count == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            ))
+        } else {
+            self.empty_label.clone()
+        };
 
         div()
             .track_focus(&self.focus_handle)
@@ -1042,4 +1112,75 @@ fn tree_sort_path(repo_path: &RelPath) -> Arc<RelPath> {
     RelPath::from_unix_str(&synthetic)
         .map(|path| path.into_arc())
         .unwrap_or_else(|_| repo_path.into_arc())
+}
+
+/// Whether a changed file looks like a test file, based on its path.
+///
+/// Matches the naming conventions used across languages: a `test`/`tests`/
+/// `__tests__`/`spec`/`e2e` directory, or a file named `test_*`, `*_test`,
+/// `*_tests`, `*.test.*`, or `*.spec.*`.
+pub(crate) fn is_test_file_path(path: &RelPath) -> bool {
+    let unix_path = path.as_unix_str().to_ascii_lowercase();
+    if unix_path.split('/').any(|component| {
+        matches!(
+            component,
+            "test" | "tests" | "__tests__" | "spec" | "specs" | "e2e"
+        )
+    }) {
+        return true;
+    }
+    let Some(file_name) = unix_path.rsplit('/').next() else {
+        return false;
+    };
+    file_name == "conftest.py"
+        || file_name.starts_with("test_")
+        || file_name.starts_with("tests_")
+        || file_name.contains(".test.")
+        || file_name.contains(".spec.")
+        || file_name
+            .split('.')
+            .next()
+            .is_some_and(|stem| stem.ends_with("_test") || stem.ends_with("_tests"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_test_file_path;
+    use util::rel_path::RelPath;
+
+    #[test]
+    fn test_is_test_file_path() {
+        for path in [
+            "tests/foo.rs",
+            "src/tests/foo.rs",
+            "test/foo.py",
+            "__tests__/foo.ts",
+            "e2e/foo.ts",
+            "src/foo.test.ts",
+            "src/foo.spec.ts",
+            "src/foo_test.rs",
+            "src/foo_tests.rs",
+            "test_foo.py",
+            "foo_test.py",
+            "conftest.py",
+        ] {
+            assert!(
+                is_test_file_path(RelPath::from_unix_str(path).unwrap()),
+                "{path} should be a test file"
+            );
+        }
+        for path in [
+            "src/foo.rs",
+            "src/testament.rs",
+            "src/latest.rs",
+            "src/contest.rs",
+            "src/foo.testament.ts",
+            "specular/foo.rs",
+        ] {
+            assert!(
+                !is_test_file_path(RelPath::from_unix_str(path).unwrap()),
+                "{path} should not be a test file"
+            );
+        }
+    }
 }

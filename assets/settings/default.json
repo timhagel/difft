@@ -635,7 +635,7 @@
     // Whether to show the user menu in the titlebar.
     "show_user_menu": true,
     // Whether to show the sign in button in the titlebar.
-    "show_sign_in": true,
+    "show_sign_in": false,
     // Whether to show the menus in the titlebar.
     "show_menus": false,
     // Whether to open the menus in the titlebar on hover.
@@ -1089,6 +1089,19 @@
     // Show "absolute" or "relative" dates in graph rows.
     "date_style": "absolute",
   },
+  // Where "Send Review" delivers diff review comments.
+  "review_export": {
+    // Choices: auto, command, t3, none
+    // - auto: `command` if configured, otherwise T3 Code when a thread is
+    //   assigned to the current repository or worktree.
+    "target": "auto",
+    // Run a command that receives the review on stdin. DIFFT_REPO_ROOT and
+    // DIFFT_WORKTREE_ROOT are set in its environment, and the comments are only
+    // cleared when it exits with status 0.
+    // Example: { "program": "my-script", "args": ["--review"], "format": "markdown" }
+    // `format` can be "markdown" or "json".
+    "command": null,
+  },
   "git_panel": {
     // Show "relative" or "absolute" dates in commit history.
     "date_style": "relative",
@@ -1134,6 +1147,10 @@
     //
     // Default: false
     "collapse_untracked_diff": false,
+    // Whether to hide test files in the diff panel.
+    //
+    // Default: false
+    "hide_test_files_diff": false,
     // Whether to show entries with tree or flat view in the panel
     //
     // Default: false

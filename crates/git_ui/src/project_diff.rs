@@ -2,19 +2,21 @@ use crate::{
     branch_diff::BranchDiff,
     diff_multibuffer::DiffMultibuffer,
     git_panel::{GitPanel, GitPanelAddon, GitStatusEntry},
+    git_panel_settings::GitPanelSettings,
+    review_export::{ReviewExportController, render_send_review_button},
     staged_diff::StagedDiff,
     unstaged_diff::UnstagedDiff,
 };
 use anyhow::{Context as _, Result};
 use buffer_diff::DiffHunkSecondaryStatus;
 use editor::{
-    DefaultDiffHunkRenderer, Editor, EditorEvent, SplittableEditor,
-    actions::{GoToHunk, GoToPreviousHunk, SendReviewToAgent},
+    DefaultDiffHunkRenderer, Editor, EditorEvent, ReviewCommentExport, SplittableEditor,
+    actions::{GoToHunk, GoToPreviousHunk},
 };
 use git::{Commit, StageAll, StageAndNext, ToggleStaged, UnstageAll, UnstageAndNext};
 use gpui::{
-    Action, App, AppContext as _, Entity, EventEmitter, FocusHandle, Focusable, Render,
-    Subscription, Task, WeakEntity, actions,
+    Action, App, AppContext as _, ClipboardItem, Entity, EventEmitter, FocusHandle, Focusable,
+    Render, Subscription, Task, WeakEntity, actions,
 };
 use language::Capability;
 use multi_buffer::MultiBuffer;
@@ -27,7 +29,7 @@ use project::{
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
-use settings::GitDiffBaseSetting;
+use settings::{GitDiffBaseSetting, Settings, SettingsStore};
 use std::any::{Any, TypeId};
 use std::sync::Arc;
 use ui::{DiffStat, Divider, Tooltip, prelude::*};
@@ -288,6 +290,11 @@ impl ProjectDiff {
     /// Returns the total count of review comments across all hunks/files.
     pub fn total_review_comment_count(&self, cx: &App) -> usize {
         self.diff.read(cx).total_review_comment_count()
+    }
+
+    /// Snapshots the stored review comments for export outside the editor.
+    pub fn review_comments_for_export(&self, cx: &App) -> Vec<ReviewCommentExport> {
+        self.diff.read(cx).review_comments_for_export(cx)
     }
 
     /// Returns the splittable editor of the currently-shown diff view.
@@ -690,13 +697,23 @@ pub(crate) mod persistence {
 pub struct ProjectDiffToolbar {
     project_diff: Option<WeakEntity<ProjectDiff>>,
     workspace: WeakEntity<Workspace>,
+    review_export: Entity<ReviewExportController>,
+    _review_export_subscription: Subscription,
+    _project_diff_observation: Option<Subscription>,
 }
 
 impl ProjectDiffToolbar {
-    pub fn new(workspace: &Workspace, _: &mut Context<Self>) -> Self {
+    pub fn new(workspace: &Workspace, cx: &mut Context<Self>) -> Self {
+        let review_export = cx.new(|_| ReviewExportController::new(workspace.weak_handle()));
+        let review_export_subscription = cx.observe(&review_export, |_, _, cx| cx.notify());
+        cx.observe_global::<SettingsStore>(|_, cx| cx.notify())
+            .detach();
         Self {
             project_diff: None,
             workspace: workspace.weak_handle(),
+            review_export,
+            _review_export_subscription: review_export_subscription,
+            _project_diff_observation: None,
         }
     }
 
@@ -712,6 +729,22 @@ impl ProjectDiffToolbar {
         cx.defer(move |cx| {
             cx.dispatch_action(action.as_ref());
         })
+    }
+
+    fn copy_review_comments(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(project_diff) = self.project_diff(cx) {
+            let comments = project_diff.read(cx).review_comments_for_export(cx);
+            copy_review_comments_to_clipboard(cx, comments);
+        }
+    }
+
+    pub(crate) fn send_review_comments(&mut self, cx: &mut Context<Self>) {
+        self.review_export
+            .update(cx, |review_export, cx| review_export.send(cx));
+    }
+
+    fn toggle_hide_test_files(&mut self, cx: &mut Context<Self>) {
+        toggle_hide_test_files_setting(&self.workspace, cx);
     }
 
     fn stage_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -749,9 +782,20 @@ impl ToolbarItemView for ProjectDiffToolbar {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> ToolbarItemLocation {
-        self.project_diff = active_pane_item
-            .and_then(|item| item.act_as::<ProjectDiff>(cx))
-            .map(|entity| entity.downgrade());
+        let project_diff = active_pane_item.and_then(|item| item.act_as::<ProjectDiff>(cx));
+        let diff = project_diff
+            .as_ref()
+            .map(|project_diff| project_diff.read(cx).diff.clone());
+        let is_local = project_diff
+            .as_ref()
+            .is_some_and(|project_diff| project_diff.read(cx).project.read(cx).is_local());
+        self.review_export.update(cx, |review_export, cx| {
+            review_export.set_diff(diff, is_local, cx)
+        });
+        self._project_diff_observation = project_diff.as_ref().map(|project_diff| {
+            cx.observe(project_diff, |_, _, cx| cx.notify())
+        });
+        self.project_diff = project_diff.map(|entity| entity.downgrade());
         if self.project_diff.is_some() {
             ToolbarItemLocation::PrimaryRight
         } else {
@@ -776,18 +820,40 @@ impl Render for ProjectDiffToolbar {
         let focus_handle = project_diff.focus_handle(cx);
         let button_states = project_diff.read(cx).button_states(cx);
         let review_count = project_diff.read(cx).total_review_comment_count(cx);
+        let send_review_target = self.review_export.read(cx).target().cloned();
+        let is_sending_review = self.review_export.read(cx).is_sending();
 
         let (additions, deletions) = project_diff.read(cx).calculate_changed_lines(cx);
+        let hidden_test_file_count = project_diff.read(cx).diff.read(cx).hidden_test_file_count();
+        let hide_test_files = GitPanelSettings::get_global(cx).hide_test_files_diff;
         let is_multibuffer_empty = project_diff.read(cx).multibuffer(cx).read(cx).is_empty();
 
         let stage_all_button_width = rems(5.);
 
+        // Keep Copy/Send first so wrapping never clips them under the toolbar height.
         h_flex()
             .my_neg_1()
             .py_1()
             .gap_1p5()
             .flex_wrap()
             .justify_between()
+            .when(review_count > 0, |el| {
+                el.child(
+                    render_copy_review_button(review_count, &focus_handle).on_click(
+                        cx.listener(|this, _, window, cx| this.copy_review_comments(window, cx)),
+                    ),
+                )
+            })
+            .when_some(
+                send_review_target.filter(|_| review_count > 0),
+                |el, target| {
+                    el.child(
+                        render_send_review_button(review_count, &target, is_sending_review)
+                            .on_click(cx.listener(|this, _, _, cx| this.send_review_comments(cx))),
+                    )
+                },
+            )
+            .when(review_count > 0, |el| el.child(Divider::vertical()))
             .when(!is_multibuffer_empty, |this| {
                 this.child(DiffStat::new(
                     "project-diff-stat",
@@ -919,36 +985,79 @@ impl Render for ProjectDiffToolbar {
                         this.dispatch_action(&Commit, window, cx);
                     })),
             )
-            .when(review_count > 0, |el| {
-                el.child(Divider::vertical()).child(
-                    render_send_review_to_agent_button(review_count, &focus_handle).on_click(
-                        cx.listener(|this, _, window, cx| {
-                            this.dispatch_action(&SendReviewToAgent, window, cx)
-                        }),
-                    ),
+            .child(Divider::vertical())
+            .when(hidden_test_file_count > 0, |el| {
+                el.child(
+                    Label::new(format!(
+                        "{} test file{} hidden",
+                        hidden_test_file_count,
+                        if hidden_test_file_count == 1 { "" } else { "s" }
+                    ))
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
                 )
             })
+            .child(
+                render_hide_test_files_button(hide_test_files)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_hide_test_files(cx))),
+            )
     }
 }
 
-pub(crate) fn render_send_review_to_agent_button(
-    review_count: usize,
-    focus_handle: &FocusHandle,
-) -> Button {
+pub(crate) fn render_hide_test_files_button(hide_test_files: bool) -> Button {
     Button::new(
-        "send-review",
-        format!("Send Review to Agent ({})", review_count),
+        "hide-test-files",
+        if hide_test_files {
+            "Show Test Files"
+        } else {
+            "Hide Test Files"
+        },
     )
-    .start_icon(
-        Icon::new(IconName::ZedAssistant)
-            .size(IconSize::Small)
-            .color(Color::Muted),
-    )
-    .tooltip(Tooltip::for_action_title_in(
-        "Send all review comments to the Agent panel",
-        &SendReviewToAgent,
-        focus_handle,
-    ))
+    .toggle_state(hide_test_files)
+    .tooltip(Tooltip::text("Hide test files in this diff"))
+}
+
+pub(crate) fn toggle_hide_test_files_setting(workspace: &WeakEntity<Workspace>, cx: &mut App) {
+    let hide_test_files = !GitPanelSettings::get_global(cx).hide_test_files_diff;
+    let Some(workspace) = workspace.upgrade() else {
+        return;
+    };
+    let fs = workspace.read(cx).app_state().fs.clone();
+    cx.update_global::<SettingsStore, _>(|store, _cx| {
+        store.update_settings_file(fs, move |settings, _cx| {
+            settings
+                .git_panel
+                .get_or_insert_default()
+                .hide_test_files_diff = Some(hide_test_files);
+        });
+    });
+}
+
+pub(crate) fn render_copy_review_button(
+    review_count: usize,
+    _focus_handle: &FocusHandle,
+) -> Button {
+    Button::new("copy-review", format!("Copy Review ({})", review_count))
+        .start_icon(
+            Icon::new(IconName::Copy)
+                .size(IconSize::Small)
+                .color(Color::Muted),
+        )
+        .tooltip(Tooltip::text("Copy review comments as Markdown"))
+}
+
+/// Copies the exported review comments to the clipboard as Markdown.
+/// Empty exports leave the clipboard untouched.
+pub(crate) fn copy_review_comments_to_clipboard(cx: &mut App, comments: Vec<ReviewCommentExport>) {
+    if comments.is_empty() {
+        return;
+    }
+    let markdown = comments
+        .iter()
+        .map(ReviewCommentExport::to_markdown)
+        .collect::<Vec<_>>()
+        .join("\n");
+    cx.write_to_clipboard(ClipboardItem::new_string(markdown));
 }
 
 #[cfg(test)]
@@ -2165,6 +2274,78 @@ mod tests {
             "
             .unindent(),
         );
+    }
+
+    #[gpui::test]
+    async fn test_hide_test_files_diff_hides_test_files(cx: &mut TestAppContext) {
+        init_test(cx);
+
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(
+            path!("/project"),
+            json!({
+                ".git": {},
+                "src": { "foo.rs": "FOO\n" },
+                "tests": { "foo_test.rs": "TEST\n" },
+            }),
+        )
+        .await;
+        let project = Project::test(fs.clone(), [path!("/project").as_ref()], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = multi_workspace.read_with(cx, |mw, _| mw.workspace().clone());
+        let diff = cx.new_window_entity(|window, cx| {
+            ProjectDiff::new(project.clone(), workspace, window, cx)
+        });
+        cx.run_until_parked();
+
+        fs.set_head_and_index_for_repo(
+            path!("/project/.git").as_ref(),
+            &[
+                ("src/foo.rs", "foo\n".into()),
+                ("tests/foo_test.rs", "test\n".into()),
+            ],
+        );
+        cx.run_until_parked();
+
+        let paths = diff.read_with(cx, |diff, cx| diff.excerpt_file_paths(cx));
+        assert_eq!(paths, vec!["src/foo.rs", "tests/foo_test.rs"]);
+
+        cx.update(|_window, cx| {
+            cx.update_global::<SettingsStore, _>(|store, cx| {
+                store.update_user_settings(cx, |settings| {
+                    settings
+                        .git_panel
+                        .get_or_insert_default()
+                        .hide_test_files_diff = Some(true);
+                });
+            });
+        });
+        cx.run_until_parked();
+
+        let (paths, hidden) = diff.read_with(cx, |diff, cx| {
+            (
+                diff.excerpt_file_paths(cx),
+                diff.diff.read(cx).hidden_test_file_count(),
+            )
+        });
+        assert_eq!(paths, vec!["src/foo.rs"]);
+        assert_eq!(hidden, 1);
+
+        cx.update(|_window, cx| {
+            cx.update_global::<SettingsStore, _>(|store, cx| {
+                store.update_user_settings(cx, |settings| {
+                    settings
+                        .git_panel
+                        .get_or_insert_default()
+                        .hide_test_files_diff = Some(false);
+                });
+            });
+        });
+        cx.run_until_parked();
+
+        let paths = diff.read_with(cx, |diff, cx| diff.excerpt_file_paths(cx));
+        assert_eq!(paths, vec!["src/foo.rs", "tests/foo_test.rs"]);
     }
 
     #[gpui::test]

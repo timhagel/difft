@@ -200,6 +200,7 @@ pub struct SettingsContent {
 
     pub git_panel: Option<GitPanelSettingsContent>,
     pub git_graph: Option<GitGraphSettingsContent>,
+    pub review_export: Option<ReviewExportSettingsContent>,
 
     pub tabs: Option<ItemSettingsContent>,
     pub tab_bar: Option<TabBarSettingsContent>,
@@ -406,7 +407,7 @@ impl SettingsContent {
 fallible_options::flattened_deserialize!(SettingsContent {
     sections: { project, theme, extension, workspace, editor, remote },
     options: {
-        call_hierarchy, command_palette, file_finder, git_panel, git_graph, tabs, tab_bar, tab_switcher, status_bar, preview_tabs, agent,
+        call_hierarchy, command_palette, file_finder, git_panel, git_graph, review_export, tabs, tab_bar, tab_switcher, status_bar, preview_tabs, agent,
         agent_servers, audio, auto_update, base_keymap, collaboration_panel, debugger, diagnostics,
         git,
         global_lsp_settings, image_viewer, markdown_preview, repl, helix_mode, hide_mouse,
@@ -797,6 +798,11 @@ pub struct GitPanelSettingsContent {
     /// Default: false
     pub collapse_untracked_diff: Option<bool>,
 
+    /// Whether to hide test files in the diff panel.
+    ///
+    /// Default: false
+    pub hide_test_files_diff: Option<bool>,
+
     /// Whether to show entries with tree or flat view in the panel
     ///
     /// Default: false
@@ -841,6 +847,64 @@ pub struct GitGraphSettingsContent {
     ///
     /// Default: absolute
     pub date_style: Option<GitDateStyle>,
+}
+
+#[with_fallible_options]
+#[derive(Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema, MergeFrom, Debug)]
+pub struct ReviewExportSettingsContent {
+    /// Where "Send Review" delivers diff review comments.
+    ///
+    /// - `auto`: the configured `command` if there is one, otherwise T3 Code
+    ///   when a thread is assigned to the current repository or worktree.
+    /// - `command`: only the configured `command`.
+    /// - `t3`: only T3 Code.
+    /// - `none`: hides the "Send Review" button.
+    ///
+    /// Default: auto
+    pub target: Option<ReviewExportTargetKind>,
+    /// A command that receives the formatted review on stdin. It runs with
+    /// `DIFFT_REPO_ROOT` and `DIFFT_WORKTREE_ROOT` set, and the comments are
+    /// only cleared when it exits with status 0.
+    ///
+    /// Default: null
+    pub command: Option<ReviewExportCommandContent>,
+}
+
+#[with_fallible_options]
+#[derive(Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema, MergeFrom, Debug)]
+pub struct ReviewExportCommandContent {
+    /// The program to run.
+    pub program: Option<String>,
+    /// Arguments passed to the program.
+    ///
+    /// Default: []
+    pub args: Option<Vec<String>>,
+    /// How the review is written to the program's stdin.
+    ///
+    /// Default: markdown
+    pub format: Option<ReviewExportFormat>,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, MergeFrom,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewExportTargetKind {
+    #[default]
+    Auto,
+    Command,
+    T3,
+    None,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, MergeFrom,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewExportFormat {
+    #[default]
+    Markdown,
+    Json,
 }
 
 #[derive(

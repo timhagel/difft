@@ -166,7 +166,7 @@ pub(super) struct DiffHunkKey {
     pub(super) hunk_start_anchor: Anchor,
 }
 
-/// A review comment stored locally before being sent to the Agent panel.
+/// A review comment stored locally until it is exported.
 #[derive(Clone)]
 pub(super) struct StoredReviewComment {
     /// Unique identifier for this comment (for edit/delete operations).
@@ -177,6 +177,42 @@ pub(super) struct StoredReviewComment {
     pub(super) range: Range<Anchor>,
     /// Whether this comment is currently being edited inline.
     pub(super) is_editing: bool,
+}
+
+/// A review comment flattened for export (Markdown / JSON) outside the editor.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ReviewCommentExport {
+    /// Identifies the stored comment so exactly the exported comments can be
+    /// removed after a successful send.
+    #[serde(skip)]
+    pub id: usize,
+    /// Path of the file relative to the worktree root.
+    pub file_path: String,
+    /// First line the comment anchors to, 1-indexed.
+    pub start_line: usize,
+    /// Last line the comment anchors to, 1-indexed. Equals `start_line` for
+    /// single-line comments.
+    pub end_line: usize,
+    /// The comment text entered by the reviewer.
+    pub comment: String,
+    /// The reviewed lines, truncated to `REVIEW_EXCERPT_MAX_LINES`.
+    pub code_excerpt: String,
+}
+
+/// Longest excerpt included with an exported review comment, so a comment on a
+/// large hunk doesn't flood the receiving tool.
+const REVIEW_EXCERPT_MAX_LINES: usize = 20;
+
+impl ReviewCommentExport {
+    /// Markdown rendering as a heading line plus the comment body.
+    pub fn to_markdown(&self) -> String {
+        let range = if self.start_line == self.end_line {
+            format!("{}:{}", self.file_path, self.start_line)
+        } else {
+            format!("{}:{}-{}", self.file_path, self.start_line, self.end_line)
+        };
+        format!("### `{}`\n\n{}\n", range, self.comment)
+    }
 }
 
 /// Represents an active diff review overlay that appears when clicking the "Add Review" button.
@@ -742,6 +778,60 @@ impl Editor {
             overlay.comments_expanded = expanded;
         }
         cx.notify();
+    }
+
+    /// Snapshot of every stored review comment, with line ranges resolved to
+    /// 1-indexed line numbers in the owning file. Ordering follows hunk
+    /// insertion order. The comments remain stored so they can be edited or
+    /// exported again.
+    pub fn review_comments_for_export(&self, cx: &App) -> Vec<ReviewCommentExport> {
+        let snapshot = self.buffer.read(cx).snapshot(cx);
+        let mut exports = Vec::new();
+        for (hunk_key, comments) in &self.stored_review_comments {
+            for comment in comments {
+                let start_point = comment.range.start.to_point(&snapshot);
+                let end_point = comment.range.end.to_point(&snapshot);
+                let start_row = snapshot
+                    .point_to_buffer_point(start_point)
+                    .map(|(_, point)| point.row)
+                    .unwrap_or(start_point.row);
+                let end_row = snapshot
+                    .point_to_buffer_point(end_point)
+                    .map(|(_, point)| point.row)
+                    .unwrap_or(end_point.row);
+                let excerpt_range = Point::new(start_point.row, 0)
+                    ..Point::new(
+                        end_point.row,
+                        snapshot.line_len(MultiBufferRow(end_point.row)),
+                    );
+                let code_excerpt = snapshot
+                    .text_for_range(excerpt_range)
+                    .collect::<String>()
+                    .lines()
+                    .take(REVIEW_EXCERPT_MAX_LINES)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                exports.push(ReviewCommentExport {
+                    id: comment.id,
+                    file_path: hunk_key.file_path.to_string(),
+                    start_line: start_row as usize + 1,
+                    end_line: end_row as usize + 1,
+                    comment: comment.comment.clone(),
+                    code_excerpt,
+                });
+            }
+        }
+        exports
+    }
+
+    /// Removes the stored comments with the given IDs, ignoring IDs that no
+    /// longer exist (for example because the comment was deleted meanwhile).
+    pub fn remove_review_comments(&mut self, ids: &[usize], cx: &mut Context<Self>) {
+        for id in ids {
+            self.remove_review_comment(*id, cx);
+        }
+        self.stored_review_comments
+            .retain(|(_, comments)| !comments.is_empty());
     }
 
     /// Returns the total count of stored review comments across all hunks.
@@ -2904,7 +2994,7 @@ impl Editor {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Vec<(DiffHunkKey, Vec<StoredReviewComment>)> {
-        // Dismiss all overlays when taking comments (e.g., when sending to agent)
+        // Dismiss all overlays when taking comments
         self.dismiss_all_diff_review_overlays(cx);
         let comments = std::mem::take(&mut self.stored_review_comments);
         // Reset the ID counter since all comments have been taken

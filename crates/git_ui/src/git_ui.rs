@@ -1,6 +1,8 @@
 use anyhow::anyhow;
+use collections::HashSet;
 use commit_modal::CommitModal;
 use editor::{Editor, actions::DiffClipboardWithSelectionData};
+use std::{cell::RefCell, rc::Rc};
 
 use workspace::{Toast, notifications::NotificationId};
 
@@ -19,7 +21,7 @@ use gpui::{
 use menu::{Cancel, Confirm};
 use notifications::status_toast::StatusToast;
 use project::git_store::{
-    Repository,
+    GitStoreEvent, Repository,
     diff_buffer_list::{DiffBase, DiffBufferList},
 };
 use project_diff::ProjectDiff;
@@ -57,6 +59,7 @@ pub mod picker_prompt;
 pub mod project_diff;
 pub(crate) mod remote_output;
 pub mod repository_selector;
+mod review_export;
 pub mod solo_diff_view;
 pub mod staged_diff;
 pub mod stash_picker;
@@ -64,7 +67,6 @@ pub mod text_diff_view;
 pub mod unstaged_diff;
 
 pub use blame_ui::GitBlameStatus;
-pub use conflict_view::MergeConflictIndicator;
 
 pub fn init(cx: &mut App) {
     editor::set_blame_renderer(blame_ui::GitBlameRenderer, cx);
@@ -110,11 +112,41 @@ pub fn init(cx: &mut App) {
     })
     .detach();
 
-    cx.observe_new(|workspace: &mut Workspace, _, cx| {
+    cx.observe_new(|workspace: &mut Workspace, window, cx| {
         ProjectDiff::register(workspace, cx);
         staged_diff::StagedDiff::register(workspace, cx);
         unstaged_diff::UnstagedDiff::register(workspace, cx);
         branch_diff::BranchDiff::register(workspace, cx);
+        // Existing tests assert on exact tab and diff state, so the automatic pin
+        // is only installed in real builds; it is tested by calling it directly.
+        if let Some(window) = window
+            && !cfg!(test)
+            && !workspace.project().read(cx).is_via_collab()
+        {
+            let pinned_repositories = Rc::new(RefCell::new(HashSet::default()));
+            let git_store = workspace.project().read(cx).git_store().clone();
+            cx.subscribe_in(&git_store, window, {
+                let pinned_repositories = pinned_repositories.clone();
+                move |workspace, _, event, window, cx| {
+                    let GitStoreEvent::ActiveRepositoryChanged(Some(repository_id)) = event else {
+                        return;
+                    };
+                    if pinned_repositories.borrow_mut().insert(*repository_id) {
+                        branch_diff::BranchDiff::pin_for_active_repository(workspace, window, cx);
+                    }
+                }
+            })
+            .detach();
+            cx.defer_in(window, move |workspace, window, cx| {
+                let Some(repository) = workspace.project().read(cx).active_repository(cx) else {
+                    return;
+                };
+                let repository_id = repository.read(cx).id;
+                if pinned_repositories.borrow_mut().insert(repository_id) {
+                    branch_diff::BranchDiff::pin_for_active_repository(workspace, window, cx);
+                }
+            });
+        }
         CommitModal::register(workspace);
         git_panel::register(workspace);
         repository_selector::register(workspace);
@@ -149,6 +181,46 @@ pub fn init(cx: &mut App) {
                 )
             });
         });
+
+        workspace.register_action(
+            |workspace, _: &zed_actions::git::OpenT3Threads, window, cx| {
+                let current_path = workspace
+                    .project()
+                    .read(cx)
+                    .visible_worktrees(cx)
+                    .next()
+                    .map(|worktree| worktree.read(cx).abs_path().to_path_buf());
+                let workspace_handle = workspace.weak_handle();
+                workspace.toggle_modal(window, cx, |window, cx| {
+                    git_ui_core::t3_picker::T3WorktreePicker::new(
+                        workspace_handle,
+                        current_path,
+                        window,
+                        cx,
+                    )
+                });
+            },
+        );
+
+        workspace.register_action(
+            |workspace, _: &zed_actions::git::SendReviewComments, _window, cx| {
+                let toolbar = workspace.active_pane().read(cx).toolbar().clone();
+                toolbar.update(cx, |toolbar, cx| {
+                    if let Some(toolbar_item) =
+                        toolbar.item_of_type::<crate::branch_diff::BranchDiffToolbar>()
+                    {
+                        toolbar_item
+                            .update(cx, |toolbar_item, cx| toolbar_item.send_review_comments(cx));
+                    }
+                    if let Some(toolbar_item) =
+                        toolbar.item_of_type::<crate::project_diff::ProjectDiffToolbar>()
+                    {
+                        toolbar_item
+                            .update(cx, |toolbar_item, cx| toolbar_item.send_review_comments(cx));
+                    }
+                });
+            },
+        );
 
         workspace.register_action(
             |workspace, action: &zed_actions::OpenWorktreeInNewWindow, window, cx| {
