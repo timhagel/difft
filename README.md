@@ -12,6 +12,9 @@
   <a href="./docs/difft/sending-reviews.md">Sending reviews</a>
 </p>
 
+> [!WARNING]
+> Difft is alpha software. Expect bugs, and expect settings and the review export format to change without notice.
+
 Difft opens a branch's changes as one diff, with go-to-definition, diagnostics, and formatting from your language servers. Comment on any line, then send the comments to your coding agent.
 
 ## What you get
