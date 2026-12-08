@@ -2,7 +2,6 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use collections::HashMap;
-use feature_flags::{DiffReviewFeatureFlag, FeatureFlagAppExt as _};
 use gpui::{
     AnyElement, App, AvailableSpace, ClickEvent, Context, DispatchPhase, Element, MouseButton,
     MouseClickEvent, MouseDownEvent, MouseMoveEvent, MousePressureEvent, MouseUpEvent,
@@ -10,11 +9,10 @@ use gpui::{
     point, px,
 };
 use multi_buffer::MultiBufferRow;
-use project::DisableAiSettings;
 use settings::Settings;
 use sum_tree::Bias;
 use text::SelectionGoal;
-use util::{RangeExt, debug_panic};
+use util::RangeExt;
 
 use super::{EditorElement, EditorLayout, LineNumberLayout, PositionMap, SplitSide};
 use crate::{
@@ -113,12 +111,7 @@ impl EditorElement {
         }
 
         // Handle diff review indicator when gutter is hovered in diff mode with AI enabled
-        let show_diff_review = editor.show_diff_review_button()
-            && cx.has_flag::<DiffReviewFeatureFlag>()
-            && !DisableAiSettings::is_ai_disabled_for_buffer(
-                editor.buffer.read(cx).as_singleton().as_ref(),
-                cx,
-            );
+        let show_diff_review = editor.show_diff_review_button();
 
         let diff_review_indicator = if gutter_hovered && show_diff_review {
             let is_visible = editor
@@ -899,7 +892,13 @@ impl EditorElement {
                     cx.stop_propagation();
                     return;
                 } else {
-                    debug_panic!("drag state can never be in ready state after drag")
+                    // The press moved before it became a drag (for example a
+                    // trackpad tap that drifted), so no `Dragging` state was
+                    // ever entered. Treat it as an abandoned drag.
+                    editor.selection_drag_state = SelectionDragState::None;
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
                 }
             }
             SelectionDragState::Dragging { ref selection, .. } => {
