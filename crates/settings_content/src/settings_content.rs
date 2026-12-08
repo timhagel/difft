@@ -852,19 +852,19 @@ pub struct GitGraphSettingsContent {
 #[with_fallible_options]
 #[derive(Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema, MergeFrom, Debug)]
 pub struct ReviewExportSettingsContent {
-    /// Where "Send Review" delivers diff review comments.
+    /// Where "Send Review" delivers diff review comments for agents/harnesses.
     ///
-    /// - `auto`: the configured `command` if there is one, otherwise T3 Code
-    ///   when a thread is assigned to the current repository or worktree.
-    /// - `command`: only the configured `command`.
-    /// - `t3`: only T3 Code.
+    /// - `auto`: the configured `command` if set, otherwise a known harness
+    ///   adapter (today: T3 Code when a thread is linked to the worktree).
+    /// - `command`: only the configured `command` (any CLI agent or harness).
+    /// - `t3`: only the T3 Code adapter.
     /// - `none`: hides the "Send Review" button.
     ///
     /// Default: auto
     pub target: Option<ReviewExportTargetKind>,
-    /// A command that receives the formatted review on stdin. It runs with
-    /// `DIFFT_REPO_ROOT` and `DIFFT_WORKTREE_ROOT` set, and the comments are
-    /// only cleared when it exits with status 0.
+    /// A program that receives the review on stdin.
+    /// Runs with `DIFFT_REPO_ROOT` and `DIFFT_WORKTREE_ROOT` set. Comments are
+    /// cleared only when the process exits with status 0.
     ///
     /// Default: null
     pub command: Option<ReviewExportCommandContent>,

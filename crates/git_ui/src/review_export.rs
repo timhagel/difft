@@ -1,10 +1,14 @@
-//! Delivers diff review comments to an external tool.
+//! Delivers diff review comments to agents and harnesses.
 //!
-//! The editor only knows how to flatten its comments into
-//! [`ReviewCommentExport`]s. Everything here turns that list into a payload and
-//! hands it to a [`ReviewTarget`]: either a user-configured command, or the
-//! T3 Code adapter, which is just a preset that resolves a thread for the
-//! current worktree and pipes the Markdown to `t3 thread send`.
+//! The editor flattens comments into [`ReviewCommentExport`]s. This module
+//! formats that list and hands it to a [`ReviewTarget`]:
+//!
+//! - a user-configured **command** (any CLI agent, hook, or harness)
+//! - optional built-in adapters such as **T3 Code** (`t3 thread send`)
+//!
+//! Prefer configuring `review_export.command` for custom integrations. T3 is
+//! one adapter among others, selected when `target` is `t3` or when `auto`
+//! finds a linked thread and no command is set.
 
 use crate::diff_multibuffer::DiffMultibuffer;
 use anyhow::{Context as _, Result, anyhow, bail};

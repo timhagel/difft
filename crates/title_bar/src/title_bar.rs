@@ -1008,7 +1008,7 @@ impl TitleBar {
                 format!("Creating {}…", name).into()
             }
         } else {
-            worktree_label.clone()
+            worktree_label
         };
 
         let worktree_button = settings.show_worktree_name.then(|| {
@@ -1029,10 +1029,9 @@ impl TitleBar {
                 }
             };
             let tooltip = move |_window: &mut Window, cx: &mut App| {
-                Tooltip::with_meta(
-                    "Worktree",
-                    Some(&zed_actions::git::Worktree),
-                    format!("Currently In Use: {}", worktree_label),
+                Tooltip::for_action(
+                    "Switch Worktree",
+                    &zed_actions::git::OpenWorktreeSwitcher,
                     cx,
                 )
             };

@@ -1,8 +1,8 @@
-//! Read-only access to T3 Code's thread database.
+//! Optional T3 Code harness adapter: read-only access to its thread database.
 //!
-//! T3 Code keeps its orchestration state in `~/.t3/userdata/statev2.sqlite`.
-//! Everything here opens it read-only and treats any failure as "no data", so
-//! callers must be prepared to fall back to another source.
+//! T3 keeps orchestration state in `~/.t3/userdata/statev2.sqlite`. This module
+//! opens it read-only and treats failures as "no data" so Difft can fall back
+//! to a configured `review_export.command` or the generic worktree picker.
 
 use anyhow::Result;
 use collections::HashMap;

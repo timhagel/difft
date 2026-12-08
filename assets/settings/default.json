@@ -1089,16 +1089,19 @@
     // Show "absolute" or "relative" dates in graph rows.
     "date_style": "absolute",
   },
-  // Where "Send Review" delivers diff review comments.
+  // Where "Send Review" delivers diff comments to agents and harnesses.
   "review_export": {
     // Choices: auto, command, t3, none
-    // - auto: `command` if configured, otherwise T3 Code when a thread is
-    //   assigned to the current repository or worktree.
+    // - auto: use `command` if set, otherwise a built-in harness adapter
+    //   (T3 Code when a thread is linked to the current worktree).
+    // - command: only the configured CLI (any agent or harness).
+    // - t3: only the T3 Code adapter.
+    // - none: hide Send Review.
     "target": "auto",
-    // Run a command that receives the review on stdin. DIFFT_REPO_ROOT and
-    // DIFFT_WORKTREE_ROOT are set in its environment, and the comments are only
-    // cleared when it exits with status 0.
-    // Example: { "program": "my-script", "args": ["--review"], "format": "markdown" }
+    // Pipe the review to a program on stdin.
+    // DIFFT_REPO_ROOT and DIFFT_WORKTREE_ROOT are set; comments clear only on
+    // exit status 0.
+    // Example: { "program": "my-agent", "args": ["review"], "format": "markdown" }
     // `format` can be "markdown" or "json".
     "command": null,
   },

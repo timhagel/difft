@@ -183,22 +183,36 @@ pub fn init(cx: &mut App) {
         });
 
         workspace.register_action(
-            |workspace, _: &zed_actions::git::OpenT3Threads, window, cx| {
-                let current_path = workspace
-                    .project()
-                    .read(cx)
-                    .visible_worktrees(cx)
-                    .next()
-                    .map(|worktree| worktree.read(cx).abs_path().to_path_buf());
+            |workspace, _: &zed_actions::git::OpenWorktreeSwitcher, window, cx| {
                 let workspace_handle = workspace.weak_handle();
-                workspace.toggle_modal(window, cx, |window, cx| {
-                    git_ui_core::t3_picker::T3WorktreePicker::new(
-                        workspace_handle,
-                        current_path,
-                        window,
-                        cx,
-                    )
-                });
+                if git_ui_core::t3_threads::default_database_path().exists() {
+                    let current_path = workspace
+                        .project()
+                        .read(cx)
+                        .visible_worktrees(cx)
+                        .next()
+                        .map(|worktree| worktree.read(cx).abs_path().to_path_buf());
+                    workspace.toggle_modal(window, cx, |window, cx| {
+                        git_ui_core::t3_picker::T3WorktreePicker::new(
+                            workspace_handle,
+                            current_path,
+                            window,
+                            cx,
+                        )
+                    });
+                } else {
+                    let focused_dock = workspace.focused_dock_position(window, cx);
+                    let project = workspace.project().clone();
+                    workspace.toggle_modal(window, cx, |window, cx| {
+                        git_ui_core::worktree_picker::WorktreePicker::new_modal(
+                            project,
+                            workspace_handle,
+                            focused_dock,
+                            window,
+                            cx,
+                        )
+                    });
+                }
             },
         );
 

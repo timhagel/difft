@@ -814,7 +814,7 @@
         }
       ],
       "ctrl-alt-w": "workspace::CloseActiveDock",
-      "cmd-k": "git::OpenT3Threads"
+      "cmd-k": "git::OpenWorktreeSwitcher"
     }
   },
   {

@@ -1,5 +1,8 @@
-//! A picker that lists T3 Code projects with their threads underneath and
-//! opens the chosen thread's worktree in the current window.
+//! Optional T3 Code harness adapter for the review worktree switcher.
+//!
+//! When a T3 userdata database is present, Difft can list T3 projects and
+//! threads and open the selected thread's worktree. This is one harness
+//! integration; without T3, the generic git worktree picker is used instead.
 
 use crate::t3_threads::{self, T3Project, T3ThreadEntry};
 use gpui::{

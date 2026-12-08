@@ -372,9 +372,10 @@ pub mod git {
             ViewStash,
             /// Opens the git worktree selector.
             Worktree,
-            /// Opens the T3 thread list.
-            OpenT3Threads,
-            /// Sends the diff's review comments.
+            /// Opens the review worktree switcher (harness sessions when available, otherwise git worktrees).
+            #[action(deprecated_aliases = ["git::OpenT3Threads"])]
+            OpenWorktreeSwitcher,
+            /// Sends the focused diff's review comments to the configured agent or harness.
             SendReviewComments,
             /// Creates a pull request for the current branch.
             CreatePullRequest
