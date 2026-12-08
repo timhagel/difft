@@ -1,48 +1,52 @@
-# Zed
+> [!IMPORTANT]
+> Remove this line to confirm you've reviewed this PR before submitting.
+# Difft
 
-[![Zed](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/zed-industries/zed/main/assets/badge/v0.json)](https://zed.dev)
-[![CI](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml/badge.svg)](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml)
+[![CI](https://github.com/timhagel/zed-diff/actions/workflows/run_tests.yml/badge.svg)](https://github.com/timhagel/zed-diff/actions/workflows/run_tests.yml)
 
-Welcome to Zed, a high-performance, multiplayer code editor from the creators of [Atom](https://github.com/atom/atom) and [Tree-sitter](https://github.com/tree-sitter/tree-sitter).
+Difft is a stripped-down [Zed](https://zed.dev) fork focused on reviewing T3 Code worktrees. It keeps the editor and git/diff tooling, drops the built-in agent UI, and wires diffs into T3 threads.
 
----
+Fork: [timhagel/zed-diff](https://github.com/timhagel/zed-diff) (from [zed-industries/zed](https://github.com/zed-industries/zed)).
 
-### Installation
+## What it adds
 
-On macOS, Linux, and Windows you can [download Zed directly](https://zed.dev/download) or install Zed via your local package manager ([macOS](https://zed.dev/docs/installation#macos)/[Linux](https://zed.dev/docs/linux#installing-via-a-package-manager)/[Windows](https://zed.dev/docs/windows#package-managers)).
+- **T3 thread switcher** in the title bar, listing T3 projects and their threads. Choosing a thread opens that worktree.
+- **Pinned “Changes since &lt;base&gt;”** tab for the active repository.
+- **Send Review / Copy Review** on branch and project diffs, with delivery to T3 (`t3 thread send`) or a configured command.
+- **Hide test files** in diffs (`git_panel.hide_test_files_diff`), with a toolbar toggle.
+- Defaults tuned for this fork (for example Sign In is off in the title bar).
 
-Other platforms are not yet available:
+## Shortcuts
 
-- Web ([tracking discussion](https://github.com/zed-industries/zed/discussions/26195))
+| Shortcut | Action |
+| --- | --- |
+| `Cmd-K` | Open the T3 threads list |
+| `Cmd-Enter` | Send review comments from a focused diff |
 
-### Developing Zed
+## Config and data
 
-- [Building Zed for macOS](./docs/src/development/macos.md)
-- [Building Zed for Linux](./docs/src/development/linux.md)
-- [Building Zed for Windows](./docs/src/development/windows.md)
+Difft uses its own paths so settings survive rebuilds:
 
-### Contributing
+| Kind | Path |
+| --- | --- |
+| Settings / keymap | `~/.config/difft/` |
+| Application data | `~/Library/Application Support/Difft/` (macOS) |
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for ways you can contribute to Zed.
+LSP and language settings can be copied from vanilla Zed’s `~/.config/zed/settings.json` into `~/.config/difft/settings.json`.
 
-Also... we're hiring! Check out our [jobs](https://zed.dev/jobs) page for open roles.
+## Building
 
-### Licensing
+Same as upstream Zed for your platform:
 
-Zed source code is licensed primarily under GPL-3.0-or-later, with Apache-2.0 components where marked.
+- [macOS](./docs/src/development/macos.md)
+- [Linux](./docs/src/development/linux.md)
+- [Windows](./docs/src/development/windows.md)
 
-License information for third party dependencies must be correctly provided for CI to pass.
+```sh
+cargo build -p difft
+./target/debug/difft
+```
 
-We use [`cargo-about`](https://github.com/EmbarkStudios/cargo-about) to automatically comply with open source licenses. If CI is failing, check the following:
+## Licensing
 
-- Is it showing a `no license specified` error for a crate you've created? If so, add `publish = false` under `[package]` in your crate's Cargo.toml.
-- Is the error `failed to satisfy license requirements` for a dependency? If so, first determine what license the project has and whether this system is sufficient to comply with this license's requirements. If you're unsure, ask a lawyer. Once you've verified that this system is acceptable add the license's SPDX identifier to the `accepted` array in `script/licenses/zed-licenses.toml`.
-- Is `cargo-about` unable to find the license for a dependency? If so, add a clarification field at the end of `script/licenses/zed-licenses.toml`, as specified in the [cargo-about book](https://embarkstudios.github.io/cargo-about/cli/generate/config.html#crate-configuration).
-
-## Sponsorship
-
-Zed is developed by **Zed Industries, Inc.**, a for-profit company.
-
-If you’d like to financially support the project, you can do so via GitHub Sponsors.
-Sponsorships go directly to Zed Industries and are used as general company revenue.
-There are no perks or entitlements associated with sponsorship.
+Difft inherits Zed’s licensing: primarily GPL-3.0-or-later, with Apache-2.0 components where marked. See upstream license docs and `script/licenses/` for dependency license handling.
