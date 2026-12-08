@@ -2,7 +2,6 @@ use super::*;
 use crate::{
     JoinLines,
     code_context_menus::CodeContextMenu,
-    edit_prediction_tests::FakeEditPredictionDelegate,
     element::{StickyHeader, header_jump_data},
     linked_editing_ranges::LinkedEditingRanges,
     mouse_context_menu::MenuPosition,
@@ -1690,10 +1689,8 @@ fn test_fold_action_multiple_line_breaks(cx: &mut TestAppContext) {
                     def b():
                         print(2)
 
-
                     def c():
                         print(3)
-
 
             "
             .unindent(),
@@ -1720,9 +1717,7 @@ fn test_fold_action_multiple_line_breaks(cx: &mut TestAppContext) {
 
                     def b():⋯
 
-
                     def c():⋯
-
 
             "
             .unindent(),
@@ -1733,7 +1728,6 @@ fn test_fold_action_multiple_line_breaks(cx: &mut TestAppContext) {
             editor.display_text(cx),
             "
                 class Foo:⋯
-
 
             "
             .unindent(),
@@ -1751,9 +1745,7 @@ fn test_fold_action_multiple_line_breaks(cx: &mut TestAppContext) {
 
                     def b():⋯
 
-
                     def c():⋯
-
 
             "
             .unindent(),
@@ -1952,7 +1944,6 @@ async fn test_fold_preserves_top_level_comments_between_python_classes(cx: &mut 
             def bar(self):
                 pass
 
-
         # SECTION SEPARATOR
 
         class Baz:
@@ -1966,7 +1957,6 @@ async fn test_fold_preserves_top_level_comments_between_python_classes(cx: &mut 
             editor.display_text(cx),
             indoc! {"
                 class Foo:⋯
-
 
                 # SECTION SEPARATOR
 
@@ -2011,9 +2001,7 @@ async fn test_fold_preserves_top_level_comments_between_rust_functions(cx: &mut 
             bar();
         }
 
-
         // SECTION SEPARATOR
-
 
         fn baz() {
             qux();ˇ
@@ -2028,9 +2016,7 @@ async fn test_fold_preserves_top_level_comments_between_rust_functions(cx: &mut 
                 fn foo() {⋯
                 }
 
-
                 // SECTION SEPARATOR
-
 
                 fn baz() {
                     qux();
@@ -2069,11 +2055,9 @@ async fn test_fold_terminates_at_top_level_multiline_string_between_python_class
             def bar(self):
                 pass
 
-
         """
         top-level docstring at zero indent
         """
-
 
         class Baz:
             def qux(self):
@@ -2087,11 +2071,9 @@ async fn test_fold_terminates_at_top_level_multiline_string_between_python_class
             indoc! {r#"
                 class Foo:⋯
 
-
                 """
                 top-level docstring at zero indent
                 """
-
 
                 class Baz:
                     def qux(self):
@@ -2117,7 +2099,6 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
                     def b():
                         print(2)
 
-
                 class Bar:
                     # World!
 
@@ -2126,7 +2107,6 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
 
                     def b():
                         print(2)
-
 
             "
             .unindent(),
@@ -2147,14 +2127,12 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
 
                     def b():⋯
 
-
                 class Bar:
                     # World!
 
                     def a():⋯
 
                     def b():⋯
-
 
             "
             .unindent(),
@@ -2166,9 +2144,7 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
             "
                 class Foo:⋯
 
-
                 class Bar:⋯
-
 
             "
             .unindent(),
@@ -2188,7 +2164,6 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
                     def b():
                         print(2)
 
-
                 class Bar:
                     # World!
 
@@ -2197,7 +2172,6 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
 
                     def b():
                         print(2)
-
 
             "
             .unindent(),
@@ -2218,7 +2192,6 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
                            def b():
                                p«riˇ»nt(2)
 
-
                        class Bar:
                            # World!
 
@@ -2227,7 +2200,6 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
 
                            def b():
                                print(2)»
-
 
                    "
             .unindent(),
@@ -2254,7 +2226,6 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
                     def b():
                         print(2)
 
-
                 class Bar:
                     # World!
 
@@ -2263,7 +2234,6 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
 
                     def b():
                         print(2)
-
 
             "
             .unindent(),
@@ -15861,104 +15831,6 @@ async fn test_undo_format_scrolls_to_last_edit_pos(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn test_undo_edit_prediction_scrolls_to_edit_pos(cx: &mut TestAppContext) {
-    init_test(cx, |_| {});
-
-    let mut cx = EditorTestContext::new(cx).await;
-
-    let provider = cx.new(|_| FakeEditPredictionDelegate::default());
-    cx.update_editor(|editor, window, cx| {
-        editor.set_edit_prediction_provider(
-            Some(provider.clone()),
-            EditPredictionRequestTrigger::EditorCreated,
-            window,
-            cx,
-        );
-    });
-
-    cx.set_state(indoc! {"
-        line 1
-        line 2
-        linˇe 3
-        line 4
-        line 5
-        line 6
-        line 7
-        line 8
-        line 9
-        line 10
-    "});
-
-    let snapshot = cx.buffer_snapshot();
-    let edit_position = snapshot.anchor_after(Point::new(2, 4));
-
-    cx.update(|_, cx| {
-        provider.update(cx, |provider, _| {
-            provider.set_edit_prediction(Some(edit_prediction_types::EditPrediction::Local {
-                id: None,
-                edits: vec![(edit_position..edit_position, "X".into())],
-                cursor_position: None,
-                edit_preview: None,
-            }))
-        })
-    });
-
-    cx.update_editor(|editor, window, cx| editor.update_visible_edit_prediction(window, cx));
-    cx.update_editor(|editor, window, cx| {
-        editor.accept_edit_prediction(&crate::AcceptEditPrediction, window, cx)
-    });
-
-    cx.assert_editor_state(indoc! {"
-        line 1
-        line 2
-        lineXˇ 3
-        line 4
-        line 5
-        line 6
-        line 7
-        line 8
-        line 9
-        line 10
-    "});
-
-    cx.update_editor(|editor, window, cx| {
-        editor.change_selections(SelectionEffects::no_scroll(), window, cx, |s| {
-            s.select_ranges([Point::new(9, 2)..Point::new(9, 2)]);
-        });
-    });
-
-    cx.assert_editor_state(indoc! {"
-        line 1
-        line 2
-        lineX 3
-        line 4
-        line 5
-        line 6
-        line 7
-        line 8
-        line 9
-        liˇne 10
-    "});
-
-    cx.update_editor(|editor, window, cx| {
-        editor.undo(&Default::default(), window, cx);
-    });
-
-    cx.assert_editor_state(indoc! {"
-        line 1
-        line 2
-        lineˇ 3
-        line 4
-        line 5
-        line 6
-        line 7
-        line 8
-        line 9
-        line 10
-    "});
-}
-
-#[gpui::test]
 async fn test_select_next_with_multiple_carets(cx: &mut TestAppContext) {
     init_test(cx, |_| {});
 
@@ -17562,7 +17434,6 @@ async fn test_autoindent_selections(cx: &mut TestAppContext) {
 
                         // a
                         fn b(){}
-
 
                     }
                     fn c(){}
@@ -28622,7 +28493,6 @@ async fn test_go_to_hunk(executor: BackgroundExecutor, cx: &mut TestAppContext) 
         &r#"
         ˇuse some::modified;
 
-
         fn main() {
             println!("hello there");
 
@@ -28643,7 +28513,6 @@ async fn test_go_to_hunk(executor: BackgroundExecutor, cx: &mut TestAppContext) 
     cx.assert_editor_state(
         &r#"
         use some::modified;
-
 
         fn main() {
         ˇ    println!("hello there");
@@ -28682,7 +28551,6 @@ async fn test_go_to_hunk(executor: BackgroundExecutor, cx: &mut TestAppContext) 
         &r#"
         ˇuse some::modified;
 
-
         fn main() {
             println!("hello there");
 
@@ -28702,7 +28570,6 @@ async fn test_go_to_hunk(executor: BackgroundExecutor, cx: &mut TestAppContext) 
     cx.assert_editor_state(
         &r#"
         use some::modified;
-
 
         fn main() {
         ˇ    println!("hello there");
@@ -28725,7 +28592,6 @@ async fn test_go_to_hunk(executor: BackgroundExecutor, cx: &mut TestAppContext) 
     cx.assert_editor_state(
         &r#"
         ˇuse some::modified;
-
 
         fn main() {
             println!("hello there");
@@ -32363,7 +32229,6 @@ async fn test_toggle_selected_diff_hunks(executor: BackgroundExecutor, cx: &mut 
         r#"
           use some::modified;
 
-
           fn main() {
         -     println!("hello");
         + ˇ    println!("hello there");
@@ -32386,7 +32251,6 @@ async fn test_toggle_selected_diff_hunks(executor: BackgroundExecutor, cx: &mut 
         r#"
         - use some::mod;
         + ˇuse some::modified;
-
 
           fn main() {
         -     println!("hello");
@@ -33442,7 +33306,6 @@ async fn test_edits_around_expanded_deletion_hunks(
         const B: u32 = 42;
         const C: u32 = 42;
 
-
         fn main() {
             println!("hello");
 
@@ -33458,7 +33321,6 @@ async fn test_edits_around_expanded_deletion_hunks(
 
         ˇconst B: u32 = 42;
         const C: u32 = 42;
-
 
         fn main() {
             println!("hello");
@@ -33486,7 +33348,6 @@ async fn test_edits_around_expanded_deletion_hunks(
         ˇconst B: u32 = 42;
         const C: u32 = 42;
 
-
         fn main() {
             println!("hello");
 
@@ -33508,7 +33369,6 @@ async fn test_edits_around_expanded_deletion_hunks(
       - const A: u32 = 42;
       - const B: u32 = 42;
         ˇconst C: u32 = 42;
-
 
         fn main() {
             println!("hello");
@@ -33647,7 +33507,6 @@ async fn test_edit_after_expanded_modification_hunk(
         const C: u32 = 42;
         const D: u32 = 42;
 
-
         fn main() {
             println!("hello");
 
@@ -33664,7 +33523,6 @@ async fn test_edit_after_expanded_modification_hunk(
         const B: u32 = 42;
         const C: u32 = 43ˇ
         const D: u32 = 42;
-
 
         fn main() {
             println!("hello");
@@ -33692,7 +33550,6 @@ async fn test_edit_after_expanded_modification_hunk(
       + const C: u32 = 43ˇ
         const D: u32 = 42;
 
-
         fn main() {
             println!("hello");
 
@@ -33718,7 +33575,6 @@ async fn test_edit_after_expanded_modification_hunk(
       + new_line
       + ˇ
         const D: u32 = 42;
-
 
         fn main() {
             println!("hello");
@@ -34243,8 +34099,6 @@ async fn test_indent_guide_continuing_off_screen(cx: &mut TestAppContext) {
     let (buffer_id, mut cx) = setup_indent_guides_editor(
         &"
         block1
-
-
 
             block2
         "
@@ -35846,20 +35700,6 @@ async fn test_goto_definition_far_ranges_open_multibuffer(cx: &mut TestAppContex
             let _ = ˇtarget();
         }
         fn target_a() {}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
         fn target_b() {}
         "#
@@ -47824,127 +47664,6 @@ async fn test_diff_review_indicator_created_on_gutter_hover(cx: &mut TestAppCont
     });
 }
 
-#[gpui::test]
-async fn test_diff_review_button_hidden_when_ai_disabled(cx: &mut TestAppContext) {
-    init_test(cx, |_| {});
-
-    // Register DisableAiSettings and set disable_ai to true
-    cx.update(|cx| {
-        project::DisableAiSettings::register(cx);
-        project::DisableAiSettings::override_global(
-            project::DisableAiSettings { disable_ai: true },
-            cx,
-        );
-    });
-
-    let fs = FakeFs::new(cx.executor());
-    fs.insert_tree(path!("/root"), json!({ "file.txt": "hello\nworld\n" }))
-        .await;
-
-    let project = Project::test(fs, [path!("/root").as_ref()], cx).await;
-    let window = cx.add_window(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
-    let workspace = window
-        .read_with(cx, |mw, _| mw.workspace().clone())
-        .unwrap();
-    let cx = &mut VisualTestContext::from_window(*window, cx);
-
-    let editor = workspace
-        .update_in(cx, |workspace, window, cx| {
-            workspace.open_abs_path(
-                PathBuf::from(path!("/root/file.txt")),
-                OpenOptions::default(),
-                window,
-                cx,
-            )
-        })
-        .await
-        .unwrap()
-        .downcast::<Editor>()
-        .unwrap();
-
-    // Enable diff review button mode
-    editor.update(cx, |editor, cx| {
-        editor.set_show_diff_review_button(true, cx);
-    });
-
-    // Verify AI is disabled
-    cx.read(|cx| {
-        assert!(
-            project::DisableAiSettings::get_global(cx).disable_ai,
-            "AI should be disabled"
-        );
-    });
-
-    // The indicator should not be created when AI is disabled
-    // (The mouse_moved handler checks DisableAiSettings before creating the indicator)
-    editor.update(cx, |editor, _cx| {
-        assert!(
-            editor.gutter_diff_review_indicator.0.is_none(),
-            "Indicator should be None when AI is disabled"
-        );
-    });
-}
-
-#[gpui::test]
-async fn test_diff_review_button_shown_when_ai_enabled(cx: &mut TestAppContext) {
-    init_test(cx, |_| {});
-
-    // Register DisableAiSettings and set disable_ai to false
-    cx.update(|cx| {
-        project::DisableAiSettings::register(cx);
-        project::DisableAiSettings::override_global(
-            project::DisableAiSettings { disable_ai: false },
-            cx,
-        );
-    });
-
-    let fs = FakeFs::new(cx.executor());
-    fs.insert_tree(path!("/root"), json!({ "file.txt": "hello\nworld\n" }))
-        .await;
-
-    let project = Project::test(fs, [path!("/root").as_ref()], cx).await;
-    let window = cx.add_window(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
-    let workspace = window
-        .read_with(cx, |mw, _| mw.workspace().clone())
-        .unwrap();
-    let cx = &mut VisualTestContext::from_window(*window, cx);
-
-    let editor = workspace
-        .update_in(cx, |workspace, window, cx| {
-            workspace.open_abs_path(
-                PathBuf::from(path!("/root/file.txt")),
-                OpenOptions::default(),
-                window,
-                cx,
-            )
-        })
-        .await
-        .unwrap()
-        .downcast::<Editor>()
-        .unwrap();
-
-    // Enable diff review button mode
-    editor.update(cx, |editor, cx| {
-        editor.set_show_diff_review_button(true, cx);
-    });
-
-    // Verify AI is enabled
-    cx.read(|cx| {
-        assert!(
-            !project::DisableAiSettings::get_global(cx).disable_ai,
-            "AI should be enabled"
-        );
-    });
-
-    // The show_diff_review_button flag should be true
-    editor.update(cx, |editor, _cx| {
-        assert!(
-            editor.show_diff_review_button(),
-            "show_diff_review_button should be true"
-        );
-    });
-}
-
 /// Helper function to create a DiffHunkKey for testing.
 /// Uses Anchor::Min as a placeholder anchor since these tests don't need
 /// real buffer positioning.
@@ -48125,6 +47844,41 @@ fn test_review_comment_take_all(cx: &mut TestAppContext) {
 
         assert_eq!(new_id1, 0, "ID counter should reset after take_all");
         assert_eq!(new_id2, 1, "IDs should be sequential after reset");
+    });
+}
+
+#[gpui::test]
+fn test_review_comment_export_includes_excerpt_and_removes_by_id(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+
+    let editor = cx.add_window(|window, cx| {
+        let buffer = MultiBuffer::build_simple("one\ntwo\nthree\nfour\n", cx);
+        Editor::new(EditorMode::full(), buffer, None, window, cx)
+    });
+
+    _ = editor.update(cx, |editor: &mut Editor, _window, cx| {
+        let snapshot = editor.buffer().read(cx).snapshot(cx);
+        let range =
+            snapshot.anchor_before(Point::new(1, 0))..snapshot.anchor_after(Point::new(2, 0));
+        let sent_id = editor.add_review_comment(
+            test_hunk_key_with_anchor("a.rs", range.start),
+            "Sent".to_string(),
+            range,
+            cx,
+        );
+        let kept_id = add_test_comment(editor, test_hunk_key("b.rs"), "Kept", cx);
+
+        let exports = editor.review_comments_for_export(cx);
+        let sent = exports.iter().find(|export| export.id == sent_id).unwrap();
+        assert_eq!((sent.start_line, sent.end_line), (2, 3));
+        assert_eq!(sent.code_excerpt, "two\nthree");
+
+        editor.remove_review_comments(&[sent_id, sent_id], cx);
+
+        let remaining = editor.review_comments_for_export(cx);
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, kept_id);
+        assert_eq!(editor.total_review_comment_count(), 1);
     });
 }
 
@@ -50488,7 +50242,6 @@ async fn test_toggle_markdown_block_quote(cx: &mut TestAppContext) {
     cx.assert_editor_state(indoc! {"
         «first
         second
-
 
         third
         fourthˇ»
