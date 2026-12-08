@@ -372,6 +372,10 @@ pub mod git {
             ViewStash,
             /// Opens the git worktree selector.
             Worktree,
+            /// Opens the T3 thread list.
+            OpenT3Threads,
+            /// Sends the diff's review comments.
+            SendReviewComments,
             /// Creates a pull request for the current branch.
             CreatePullRequest
         ]

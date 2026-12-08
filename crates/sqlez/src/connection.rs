@@ -59,6 +59,16 @@ impl Connection {
         )
     }
 
+    /// Opens an existing database file read-only. Unlike `open_file`, this never creates the
+    /// file and never falls back to an in-memory database, so it is safe to point at
+    /// databases owned by other applications.
+    pub fn open_readonly(path: &str) -> Result<Self> {
+        let connection =
+            Self::open_with_flags(path, true, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX)?;
+        *connection.write.borrow_mut() = false;
+        Ok(connection)
+    }
+
     /// Attempts to open the database at uri. If it fails, a shared memory db will be opened
     /// instead.
     pub fn open_file(uri: &str) -> Self {

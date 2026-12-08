@@ -1,14 +1,12 @@
 mod application_menu;
-pub mod collab;
 mod onboarding_banner;
 mod plan_chip;
 mod update_version;
 
 use crate::application_menu::{ApplicationMenu, show_menus};
 use crate::plan_chip::PlanChip;
-use agent_settings::{AgentSettings, WindowLayout};
 use arrayvec::ArrayVec;
-use git_ui_core::worktree_picker::WorktreePicker;
+use git_ui_core::{t3_picker::T3WorktreePicker, t3_threads, worktree_picker::WorktreePicker};
 use path::PathStyle;
 pub use platform_title_bar::{
     self, DraggedWindowTab, MergeAllWindows, MoveTabToNewWindow, PlatformTitleBar,
@@ -18,6 +16,7 @@ use platform_title_bar::{SystemWindowTabs, TitleBarSettings};
 use project::{
     WorktreePaths, delta_checkout_short_name, linked_worktree_short_name, repo_identity_path,
 };
+use std::path::PathBuf;
 
 #[cfg(not(target_os = "macos"))]
 use crate::application_menu::{
@@ -25,14 +24,12 @@ use crate::application_menu::{
 };
 
 use auto_update::AutoUpdateStatus;
-use call::ActiveCall;
 use client::{Client, UserStore, zed_urls};
-use command_palette_hooks::CommandPaletteFilter;
 
 use gpui::{
     Action, Anchor, Animation, AnimationExt, AnyElement, AnyView, App, Context, Element, Entity,
     Focusable, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Subscription, TaskExt, WeakEntity, Window, actions, div,
+    StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window, actions, div,
     pulsating_between,
 };
 use onboarding_banner::OnboardingBanner;
@@ -43,14 +40,13 @@ use project::{
 use remote::RemoteConnectionOptions;
 use settings::{Settings as _, SettingsStore};
 
-use std::any::TypeId;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use theme::ActiveTheme;
 use ui::{
-    Avatar, ButtonLike, ContextMenu, ContextMenuEntry, IconWithIndicator, Indicator, PopoverMenu,
-    PopoverMenuHandle, TintColor, Tooltip, prelude::*, utils::platform_title_bar_height,
+    Avatar, ButtonLike, ContextMenu, IconWithIndicator, Indicator, PopoverMenu, TintColor, Tooltip,
+    prelude::*, utils::platform_title_bar_height,
 };
 use update_version::UpdateVersion;
 use util::ResultExt;
@@ -65,6 +61,7 @@ pub use onboarding_banner::restore_banner;
 
 const MAX_PROJECT_NAME_LENGTH: usize = 40;
 const MAX_BRANCH_NAME_LENGTH: usize = 40;
+const MAX_THREAD_TITLE_LENGTH: usize = 32;
 const MAX_SHORT_SHA_LENGTH: usize = 8;
 
 actions!(
@@ -75,23 +72,8 @@ actions!(
     ]
 );
 
-actions!(
-    workspace,
-    [
-        /// Switches to the classic, editor-focused panel layout.
-        UseClassicLayout,
-        /// Switches to the agentic panel layout.
-        UseAgenticLayout,
-    ]
-);
-
 pub fn init(cx: &mut App) {
     platform_title_bar::PlatformTitleBar::init(cx);
-
-    update_layout_action_filter(cx);
-
-    cx.observe_global::<SettingsStore>(update_layout_action_filter)
-        .detach();
 
     cx.observe_new(|workspace: &mut Workspace, window, cx| {
         let Some(window) = window else {
@@ -105,14 +87,6 @@ pub fn init(cx: &mut App) {
             .detach();
         cx.observe_window_bounds(window, apply_title_bar_visibility)
             .detach();
-
-        workspace.register_action(|_workspace, _: &UseClassicLayout, _window, cx| {
-            set_window_layout(WindowLayout::Editor(None), cx);
-        });
-
-        workspace.register_action(|_workspace, _: &UseAgenticLayout, _window, cx| {
-            set_window_layout(WindowLayout::Agent(None), cx);
-        });
 
         workspace.register_action(|workspace, _: &SimulateUpdateAvailable, _window, cx| {
             if let Some(titlebar) = workspace
@@ -193,28 +167,6 @@ fn apply_title_bar_visibility(
     window.set_native_titlebar_visibility(visible);
 }
 
-/// Hides or shows the panel layout actions in the command palette based on
-/// whether AI is currently disabled.
-fn update_layout_action_filter(cx: &mut App) {
-    let disable_ai = project::DisableAiSettings::get_global(cx).disable_ai;
-    let layout_actions = [
-        TypeId::of::<UseClassicLayout>(),
-        TypeId::of::<UseAgenticLayout>(),
-    ];
-    CommandPaletteFilter::update_global(cx, |filter, _| {
-        if disable_ai {
-            filter.hide_action_types(&layout_actions);
-        } else {
-            filter.show_action_types(layout_actions.iter());
-        }
-    });
-}
-
-fn set_window_layout(layout: WindowLayout, cx: &App) {
-    let fs = <dyn fs::Fs>::global(cx);
-    drop(AgentSettings::set_layout(layout, fs, cx));
-}
-
 pub struct TitleBar {
     platform_titlebar: Entity<PlatformTitleBar>,
     project: Entity<Project>,
@@ -226,8 +178,10 @@ pub struct TitleBar {
     _subscriptions: Vec<Subscription>,
     banner: Option<Entity<OnboardingBanner>>,
     update_version: Entity<UpdateVersion>,
-    screen_share_popover_handle: PopoverMenuHandle<ContextMenu>,
-    _diagnostics_subscription: Option<gpui::Subscription>,
+    t3_available: bool,
+    /// The worktree whose T3 thread was last looked up, and the thread's title.
+    t3_thread: Option<(PathBuf, Option<SharedString>)>,
+    _t3_thread_task: Option<Task<()>>,
 }
 
 impl Render for TitleBar {
@@ -325,6 +279,10 @@ impl Render for TitleBar {
             }
         }
 
+        if let Some(repository) = repository.as_ref() {
+            self.refresh_t3_thread(repository, cx);
+        }
+
         children.push(
             h_flex()
                 .h_full()
@@ -370,8 +328,6 @@ impl Render for TitleBar {
                 .into_any_element(),
         );
 
-        children.push(self.render_collaborator_list(window, cx).into_any_element());
-
         if title_bar_settings.show_onboarding_banner {
             if let Some(banner) = &self.banner {
                 children.push(banner.clone().into_any_element())
@@ -399,7 +355,6 @@ impl Render for TitleBar {
                 .pr_1()
                 .gap_1()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(self.render_call_controls(window, cx))
                 .children(self.render_connection_status(status, cx))
                 .child(self.update_version.clone())
                 .when(
@@ -478,7 +433,6 @@ impl TitleBar {
         let git_store = project.read(cx).git_store().clone();
         let user_store = workspace.app_state().user_store.clone();
         let client = workspace.app_state().client.clone();
-        let active_call = ActiveCall::global(cx);
 
         let platform_style = PlatformStyle::platform();
         let application_menu = match platform_style {
@@ -501,7 +455,6 @@ impl TitleBar {
             }),
         );
 
-        subscriptions.push(cx.observe(&active_call, |this, _, cx| this.active_call_changed(cx)));
         subscriptions.push(
             cx.subscribe(&git_store, move |_, _, event, cx| match event {
                 GitStoreEvent::ActiveRepositoryChanged(_)
@@ -540,7 +493,7 @@ impl TitleBar {
 
         let banner = None;
 
-        let mut this = Self {
+        Self {
             platform_titlebar,
             application_menu,
             workspace: workspace.weak_handle(),
@@ -551,13 +504,46 @@ impl TitleBar {
             _subscriptions: subscriptions,
             banner,
             update_version,
-            screen_share_popover_handle: PopoverMenuHandle::default(),
-            _diagnostics_subscription: None,
-        };
+            t3_available: t3_threads::default_database_path().exists(),
+            t3_thread: None,
+            _t3_thread_task: None,
+        }
+    }
 
-        this.observe_diagnostics(cx);
-
-        this
+    fn refresh_t3_thread(
+        &mut self,
+        repository: &Entity<project::git_store::Repository>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.t3_available {
+            return;
+        }
+        let roots = t3_threads::RepoRoots::from_repository(repository.read(cx));
+        if self
+            .t3_thread
+            .as_ref()
+            .is_some_and(|(worktree_root, _)| *worktree_root == roots.worktree_root)
+        {
+            return;
+        }
+        self.t3_thread = Some((roots.worktree_root.clone(), None));
+        self._t3_thread_task = Some(cx.spawn(async move |this, cx| {
+            let worktree_root = roots.worktree_root.clone();
+            let thread = cx
+                .background_spawn(async move {
+                    t3_threads::lookup_thread(&t3_threads::default_database_path(), &roots)
+                })
+                .await
+                .log_err()
+                .flatten();
+            this.update(cx, |this, cx| {
+                if let Some(thread) = thread {
+                    this.t3_thread = Some((worktree_root, Some(thread.title.into())));
+                    cx.notify();
+                }
+            })
+            .log_err();
+        }));
     }
 
     fn worktree_count(&self, cx: &App) -> usize {
@@ -831,7 +817,7 @@ impl TitleBar {
             .multi_workspace
             .as_ref()
             .and_then(|mw| mw.upgrade())
-            .map(|mw| mw.read(cx).sidebar_open())
+            .map(|mw| mw.read(cx).sidebar_render_state(cx).open)
             .unwrap_or(false)
             && PlatformTitleBar::is_multi_workspace_enabled(cx);
 
@@ -991,7 +977,19 @@ impl TitleBar {
         let settings = TitleBarSettings::get_global(cx);
         let effective_repository = Some(repository);
 
-        let worktree_label: SharedString = linked_worktree_name.unwrap_or_else(|| "main".into());
+        let t3_thread_title = self
+            .t3_thread
+            .as_ref()
+            .and_then(|(_, title)| title.clone())
+            .map(|title| {
+                SharedString::from(util::truncate_and_trailoff(
+                    title.as_ref(),
+                    MAX_THREAD_TITLE_LENGTH,
+                ))
+            });
+        let worktree_label: SharedString = t3_thread_title
+            .or(linked_worktree_name)
+            .unwrap_or_else(|| "main".into());
 
         let (creation_in_progress, is_switch) = self
             .workspace
@@ -1014,19 +1012,10 @@ impl TitleBar {
         };
 
         let worktree_button = settings.show_worktree_name.then(|| {
-            let project = self.project.clone();
-            let workspace_handle = workspace.downgrade();
-            PopoverMenu::new("worktree-picker-menu")
-                .menu(move |window, cx| {
-                    // When opened from the title bar, focus is on the trigger
-                    // button (not a dock), so `focused_dock` is `None`. That's
-                    // fine — there's no prior dock focus to restore.
-                    Some(cx.new(|cx| {
-                        WorktreePicker::new(project.clone(), workspace_handle.clone(), window, cx)
-                    }))
-                })
-                .trigger_with_tooltip(
-                    Button::new("worktree_picker_trigger", display_label)
+            let make_trigger = {
+                let display_label = display_label.clone();
+                move || {
+                    Button::new("worktree_picker_trigger", display_label.clone())
                         .selected_style(ButtonStyle::Tinted(TintColor::Accent))
                         .label_size(LabelSize::Small)
                         .color(Color::Muted)
@@ -1036,17 +1025,50 @@ impl TitleBar {
                             Icon::new(IconName::GitWorktree)
                                 .size(IconSize::XSmall)
                                 .color(Color::Muted),
-                        ),
-                    move |_window, cx| {
-                        Tooltip::with_meta(
-                            "Worktree",
-                            Some(&zed_actions::git::Worktree),
-                            format!("Currently In Use: {}", worktree_label),
-                            cx,
                         )
-                    },
+                }
+            };
+            let tooltip = move |_window: &mut Window, cx: &mut App| {
+                Tooltip::with_meta(
+                    "Worktree",
+                    Some(&zed_actions::git::Worktree),
+                    format!("Currently In Use: {}", worktree_label),
+                    cx,
                 )
+            };
+            let workspace_handle = workspace.downgrade();
+
+            if self.t3_available {
+                let current_path = self
+                    .t3_thread
+                    .as_ref()
+                    .map(|(worktree_root, _)| worktree_root.clone());
+                return PopoverMenu::new("worktree-picker-menu")
+                    .menu(move |window, cx| {
+                        let workspace_handle = workspace_handle.clone();
+                        let current_path = current_path.clone();
+                        Some(cx.new(|cx| {
+                            T3WorktreePicker::new(workspace_handle, current_path, window, cx)
+                        }))
+                    })
+                    .trigger_with_tooltip(make_trigger(), tooltip)
+                    .anchor(gpui::Anchor::TopLeft)
+                    .into_any_element();
+            }
+
+            let project = self.project.clone();
+            PopoverMenu::new("worktree-picker-menu")
+                .menu(move |window, cx| {
+                    // When opened from the title bar, focus is on the trigger
+                    // button (not a dock), so `focused_dock` is `None`. That's
+                    // fine — there's no prior dock focus to restore.
+                    Some(cx.new(|cx| {
+                        WorktreePicker::new(project.clone(), workspace_handle.clone(), window, cx)
+                    }))
+                })
+                .trigger_with_tooltip(make_trigger(), tooltip)
                 .anchor(gpui::Anchor::TopLeft)
+                .into_any_element()
         });
 
         let branch_picker = branch_name.and_then(|branch_name| {
@@ -1128,40 +1150,6 @@ impl TitleBar {
                 .children(branch_picker)
                 .into_any_element(),
         )
-    }
-
-    fn active_call_changed(&mut self, cx: &mut Context<Self>) {
-        self.observe_diagnostics(cx);
-        cx.notify();
-    }
-
-    fn observe_diagnostics(&mut self, cx: &mut Context<Self>) {
-        let diagnostics = ActiveCall::global(cx)
-            .read(cx)
-            .room()
-            .and_then(|room| room.read(cx).diagnostics().cloned());
-
-        if let Some(diagnostics) = diagnostics {
-            self._diagnostics_subscription = Some(cx.observe(&diagnostics, |_, _, cx| cx.notify()));
-        } else {
-            self._diagnostics_subscription = None;
-        }
-    }
-
-    fn share_project(&mut self, cx: &mut Context<Self>) {
-        let active_call = ActiveCall::global(cx);
-        let project = self.project.clone();
-        active_call
-            .update(cx, |call, cx| call.share_project(project, cx))
-            .detach_and_log_err(cx);
-    }
-
-    fn unshare_project(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let active_call = ActiveCall::global(cx);
-        let project = self.project.clone();
-        active_call
-            .update(cx, |call, cx| call.unshare_project(project, cx))
-            .log_err();
     }
 
     fn render_connection_status(
@@ -1302,12 +1290,6 @@ impl TitleBar {
                 let user_store = user_store.clone();
                 let workspace = workspace.clone();
 
-                let ai_enabled = !project::DisableAiSettings::get_global(cx).disable_ai;
-                let current_layout = AgentSettings::get_layout(cx);
-                let is_editor = matches!(current_layout, WindowLayout::Editor(_));
-                let is_agent = matches!(current_layout, WindowLayout::Agent(_));
-                let is_custom = matches!(current_layout, WindowLayout::Custom(_));
-
                 ContextMenu::build(window, cx, |menu, _, _cx| {
                     menu.when(is_signed_in, |this| {
                         let username = username.clone();
@@ -1415,36 +1397,6 @@ impl TitleBar {
                         "Extensions",
                         zed_actions::Extensions::default().boxed_clone(),
                     )
-                    .when(ai_enabled, |menu| {
-                        menu.separator()
-                            .submenu("Panel Layout", move |menu, _window, _cx| {
-                                menu.toggleable_entry(
-                                    "Classic",
-                                    is_editor,
-                                    IconPosition::Start,
-                                    Some(UseClassicLayout.boxed_clone()),
-                                    move |window, cx| {
-                                        window.dispatch_action(UseClassicLayout.boxed_clone(), cx);
-                                    },
-                                )
-                                .toggleable_entry(
-                                    "Agentic",
-                                    is_agent,
-                                    IconPosition::Start,
-                                    Some(UseAgenticLayout.boxed_clone()),
-                                    move |window, cx| {
-                                        window.dispatch_action(UseAgenticLayout.boxed_clone(), cx);
-                                    },
-                                )
-                                .when(is_custom, |menu| {
-                                    menu.item(
-                                        ContextMenuEntry::new("Custom")
-                                            .toggleable(IconPosition::Start, true)
-                                            .disabled(true),
-                                    )
-                                })
-                            })
-                    })
                     .when(is_signed_in, |this| {
                         this.separator()
                             .action("Sign Out", client::SignOut.boxed_clone())
@@ -1661,8 +1613,6 @@ mod tests {
         });
         let project = Project::test(fs::FakeFs::new(cx.executor()), [], cx).await;
         cx.update(|cx| {
-            let project = project.read(cx);
-            call::init(project.client(), project.user_store(), cx);
             init(cx);
         });
         let (workspace, cx) =
