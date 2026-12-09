@@ -1329,6 +1329,12 @@ impl Pane {
                 }
 
                 self.activate_item(insertion_index, activate_pane, focus_item, window, cx);
+            } else if self.items.len() == 1 {
+                // An empty pane shows the new item anyway, so the toolbar and
+                // status bar have to learn about it.
+                self.activate_item(insertion_index, false, false, window, cx);
+            } else if insertion_index <= self.active_item_index {
+                self.active_item_index += 1;
             }
         }
 
@@ -7473,6 +7479,72 @@ mod tests {
             );
         });
         assert_item_labels(&pane, ["A", "B", "C", "D*"], cx);
+    }
+
+    #[gpui::test]
+    async fn test_add_item_without_activating(cx: &mut TestAppContext) {
+        init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+
+        let project = Project::test(fs, None, cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project.clone(), window, cx));
+        let pane = workspace.read_with(cx, |workspace, _| workspace.active_pane().clone());
+
+        // Inserting before the active item keeps the same item active.
+        set_labeled_items(&pane, ["A", "B*", "C"], cx);
+        pane.update_in(cx, |pane, window, cx| {
+            pane.add_item_inner(
+                Box::new(cx.new(|cx| TestItem::new(cx).with_label("D"))),
+                false,
+                false,
+                false,
+                Some(0),
+                window,
+                cx,
+            );
+        });
+        assert_item_labels(&pane, ["D", "A", "B*", "C"], cx);
+
+        // Inserting after the active item leaves it alone.
+        set_labeled_items(&pane, ["A", "B*", "C"], cx);
+        pane.update_in(cx, |pane, window, cx| {
+            pane.add_item_inner(
+                Box::new(cx.new(|cx| TestItem::new(cx).with_label("D"))),
+                false,
+                false,
+                false,
+                Some(3),
+                window,
+                cx,
+            );
+        });
+        assert_item_labels(&pane, ["A", "B*", "C", "D"], cx);
+
+        // In an empty pane the new item is shown, so it becomes active.
+        set_labeled_items(&pane, [], cx);
+        let activated = Rc::new(Cell::new(false));
+        let _subscription = cx.update(|_, cx| {
+            let activated = activated.clone();
+            cx.subscribe(&pane, move |_, event, _| {
+                if matches!(event, Event::ActivateItem { .. }) {
+                    activated.set(true);
+                }
+            })
+        });
+        pane.update_in(cx, |pane, window, cx| {
+            pane.add_item_inner(
+                Box::new(cx.new(|cx| TestItem::new(cx).with_label("D"))),
+                false,
+                false,
+                false,
+                Some(0),
+                window,
+                cx,
+            );
+        });
+        assert_item_labels(&pane, ["D*"], cx);
+        assert!(activated.get(), "an empty pane should activate the new item");
     }
 
     #[gpui::test]
