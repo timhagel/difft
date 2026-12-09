@@ -827,11 +827,27 @@ impl Editor {
     /// Removes the stored comments with the given IDs, ignoring IDs that no
     /// longer exist (for example because the comment was deleted meanwhile).
     pub fn remove_review_comments(&mut self, ids: &[usize], cx: &mut Context<Self>) {
+        let mut removed_any = false;
         for id in ids {
-            self.remove_review_comment(*id, cx);
+            if self.remove_review_comment(*id, cx) {
+                removed_any = true;
+            }
         }
         self.stored_review_comments
             .retain(|(_, comments)| !comments.is_empty());
+
+        if !removed_any {
+            return;
+        }
+
+        for overlay in &mut self.diff_review_overlays {
+            for id in ids {
+                overlay.inline_edit_editors.remove(id);
+                overlay.inline_edit_subscriptions.remove(id);
+            }
+        }
+
+        self.sync_diff_review_overlays(cx);
     }
 
     /// Returns the total count of stored review comments across all hunks.
@@ -2513,12 +2529,58 @@ impl Editor {
         }
     }
 
+    /// Dismisses overlays that have no remaining comments and no unsent draft text,
+    /// and resizes any remaining overlays to match their updated comment counts.
+    fn sync_diff_review_overlays(&mut self, cx: &mut Context<Self>) {
+        let snapshot = self.buffer.read(cx).snapshot(cx);
+
+        let keep_overlay: Vec<bool> = self
+            .diff_review_overlays
+            .iter()
+            .map(|overlay| {
+                let has_comments = self.hunk_comment_count(&overlay.hunk_key, &snapshot) > 0;
+                let has_draft = !overlay.prompt_editor.read(cx).text(cx).trim().is_empty();
+                has_comments || has_draft
+            })
+            .collect();
+
+        let mut block_ids_to_remove = HashSet::default();
+        let mut kept_hunk_keys = Vec::new();
+        let mut index = 0;
+        self.diff_review_overlays.retain(|overlay| {
+            let keep = keep_overlay[index];
+            index += 1;
+            if keep {
+                kept_hunk_keys.push(overlay.hunk_key.clone());
+            } else {
+                block_ids_to_remove.insert(overlay.block_id);
+            }
+            keep
+        });
+
+        if !block_ids_to_remove.is_empty() {
+            self.remove_blocks(block_ids_to_remove, None, cx);
+        }
+
+        for hunk_key in kept_hunk_keys {
+            self.refresh_diff_review_overlay_height_without_window(&hunk_key, cx);
+        }
+    }
+
     /// Refreshes the diff review overlay block to update its height and render function.
     /// Uses resize_blocks and replace_blocks to avoid visual flicker from remove+insert.
     fn refresh_diff_review_overlay_height(
         &mut self,
         hunk_key: &DiffHunkKey,
         _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.refresh_diff_review_overlay_height_without_window(hunk_key, cx);
+    }
+
+    fn refresh_diff_review_overlay_height_without_window(
+        &mut self,
+        hunk_key: &DiffHunkKey,
         cx: &mut Context<Self>,
     ) {
         // Extract all needed data from overlay first to avoid borrow conflicts

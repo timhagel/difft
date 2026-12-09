@@ -47883,6 +47883,75 @@ fn test_review_comment_export_includes_excerpt_and_removes_by_id(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn test_remove_review_comments_dismisses_empty_overlays_and_keeps_active_ones(
+    cx: &mut TestAppContext,
+) {
+    init_test(cx, |_| {});
+
+    let editor = cx.add_window(|window, cx| {
+        let buffer = MultiBuffer::build_simple("one\ntwo\nthree\nfour\n", cx);
+        Editor::new(EditorMode::full(), buffer, None, window, cx)
+    });
+
+    // Leave a comment via the overlay, then remove it (as after sending a review):
+    // the overlay should be dismissed instead of staying open empty.
+    editor
+        .update(cx, |editor, window, cx| {
+            editor.show_diff_review_overlay(DisplayRow(1)..DisplayRow(1), window, cx);
+            let prompt_editor = editor.diff_review_prompt_editor().unwrap().clone();
+            prompt_editor.update(cx, |prompt, cx| {
+                prompt.set_text("Fix this line", window, cx);
+            });
+            editor.submit_diff_review_comment(window, cx);
+            assert_eq!(editor.total_review_comment_count(), 1);
+            assert!(editor.diff_review_prompt_editor().is_some());
+
+            let sent_ids: Vec<usize> = editor
+                .review_comments_for_export(cx)
+                .into_iter()
+                .map(|comment| comment.id)
+                .collect();
+            editor.remove_review_comments(&sent_ids, cx);
+
+            assert_eq!(editor.total_review_comment_count(), 0);
+            assert!(
+                editor.diff_review_prompt_editor().is_none(),
+                "Empty review overlay should be dismissed once its comments are removed"
+            );
+        })
+        .unwrap();
+
+    // If the user has started typing a new draft in the overlay while an earlier
+    // comment is removed, keep the overlay open so their draft is preserved.
+    editor
+        .update(cx, |editor, window, cx| {
+            editor.show_diff_review_overlay(DisplayRow(2)..DisplayRow(2), window, cx);
+            let prompt_editor = editor.diff_review_prompt_editor().unwrap().clone();
+            prompt_editor.update(cx, |prompt, cx| {
+                prompt.set_text("First comment", window, cx);
+            });
+            editor.submit_diff_review_comment(window, cx);
+            let sent_ids: Vec<usize> = editor
+                .review_comments_for_export(cx)
+                .into_iter()
+                .map(|comment| comment.id)
+                .collect();
+
+            prompt_editor.update(cx, |prompt, cx| {
+                prompt.set_text("In-progress draft", window, cx);
+            });
+            editor.remove_review_comments(&sent_ids, cx);
+
+            assert_eq!(editor.total_review_comment_count(), 0);
+            assert!(
+                editor.diff_review_prompt_editor().is_some(),
+                "Overlay with an unsent draft should stay open"
+            );
+        })
+        .unwrap();
+}
+
+#[gpui::test]
 fn test_diff_review_overlay_show_and_dismiss(cx: &mut TestAppContext) {
     init_test(cx, |_| {});
 
