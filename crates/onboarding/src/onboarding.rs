@@ -1,16 +1,19 @@
+use crate::comment_demo::CommentDemo;
 use crate::multibuffer_hint::MultibufferHint;
 use db::kvp::KeyValueStore;
 use fs::Fs;
 use gpui::{
-    Action, AnyElement, App, AppContext, AsyncWindowContext, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, Global, IntoElement, KeyContext, Render, ScrollHandle, SharedString,
-    Subscription, Task, WeakEntity, Window, actions, img,
+    Action, Animation, AnimationExt as _, AnyElement, App, AppContext, AsyncWindowContext, Context,
+    Entity, EventEmitter, FocusHandle, Focusable, Global, IntoElement, KeyContext, Render,
+    ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, actions, ease_out_quint,
+    img,
 };
 use notifications::status_toast::StatusToast;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use settings::{SettingsStore, VsCodeSettingsSource};
 use std::sync::Arc;
+use std::time::Duration;
 use ui::{
     Divider, KeyBinding, ParentElement as _, StatefulInteractiveElement, WithScrollbar as _,
     prelude::*, rems_from_px,
@@ -28,6 +31,7 @@ use zed_actions::OpenOnboarding;
 
 mod base_keymap_picker;
 mod basics_page;
+mod comment_demo;
 pub mod multibuffer_hint;
 mod theme_preview;
 
@@ -81,7 +85,7 @@ pub fn init(cx: &mut App) {
                     if let Some(existing) = existing {
                         workspace.activate_item(&existing, true, true, window, cx);
                     } else {
-                        let settings_page = Onboarding::new(workspace, cx);
+                        let settings_page = Onboarding::new(workspace, window, cx);
                         workspace.add_item_to_active_pane(
                             Box::new(settings_page),
                             None,
@@ -181,7 +185,7 @@ pub fn show_onboarding_view(app_state: Arc<AppState>, cx: &mut App) -> Task<anyh
         |workspace, window, cx| {
             {
                 workspace.toggle_dock(DockPosition::Left, window, cx);
-                let onboarding_page = Onboarding::new(workspace, cx);
+                let onboarding_page = Onboarding::new(workspace, window, cx);
                 workspace.add_item_to_center(Box::new(onboarding_page.clone()), window, cx);
 
                 window.focus(&onboarding_page.focus_handle(cx), cx);
@@ -197,16 +201,45 @@ pub fn show_onboarding_view(app_state: Arc<AppState>, cx: &mut App) -> Task<anyh
     )
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum OnboardingStep {
+    Commenting,
+    Preferences,
+}
+
+impl OnboardingStep {
+    const ALL: [Self; 2] = [Self::Commenting, Self::Preferences];
+
+    fn index(self) -> usize {
+        match self {
+            Self::Commenting => 0,
+            Self::Preferences => 1,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Commenting => "Commenting",
+            Self::Preferences => "Preferences",
+        }
+    }
+}
+
 struct Onboarding {
     workspace: WeakEntity<Workspace>,
     focus_handle: FocusHandle,
     scroll_handle: ScrollHandle,
+    active_step: OnboardingStep,
+    transition_direction: f32,
+    transition_generation: usize,
+    comment_demo: Entity<CommentDemo>,
     _settings_subscription: Subscription,
 }
 
 impl Onboarding {
-    fn new(workspace: &Workspace, cx: &mut App) -> Entity<Self> {
+    fn new(workspace: &Workspace, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let font_family_cache = theme::FontFamilyCache::global(cx);
+        let comment_demo = cx.new(|cx| CommentDemo::new(Some(window), cx));
 
         cx.new(|cx| {
             cx.spawn(async move |this, cx| {
@@ -221,10 +254,29 @@ impl Onboarding {
                 workspace: workspace.weak_handle(),
                 focus_handle: cx.focus_handle(),
                 scroll_handle: ScrollHandle::new(),
+                active_step: OnboardingStep::Commenting,
+                transition_direction: 1.0,
+                transition_generation: 0,
+                comment_demo,
                 _settings_subscription: cx
                     .observe_global::<SettingsStore>(move |_, cx| cx.notify()),
             }
         })
+    }
+
+    fn set_step(&mut self, next_step: OnboardingStep, cx: &mut Context<Self>) {
+        if self.active_step == next_step {
+            return;
+        }
+        self.transition_direction = if next_step.index() > self.active_step.index() {
+            1.0
+        } else {
+            -1.0
+        };
+        self.active_step = next_step;
+        self.transition_generation += 1;
+        self.scroll_handle.set_offset(gpui::Point::default());
+        cx.notify();
     }
 
     fn on_finish(_: &Finish, _: &mut Window, cx: &mut App) {
@@ -232,8 +284,95 @@ impl Onboarding {
         go_to_welcome_page(cx);
     }
 
+    fn render_step_switcher(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors();
+
+        h_flex()
+            .gap_2()
+            .children(OnboardingStep::ALL.into_iter().map(|step| {
+                let is_active = self.active_step == step;
+                let step_number = step.index() + 1;
+
+                h_flex()
+                    .id(SharedString::from(format!("onboarding-step-{}", step.index())))
+                    .cursor_pointer()
+                    .gap_2()
+                    .items_center()
+                    .px_3()
+                    .py_1()
+                    .rounded_md()
+                    .border_1()
+                    .map(|this| {
+                        if is_active {
+                            this.bg(colors.element_selected.opacity(0.65))
+                                .border_color(colors.border_focused)
+                        } else {
+                            this.bg(gpui::transparent_black())
+                                .border_color(colors.border_transparent)
+                                .hover(|style| {
+                                    style
+                                        .bg(colors.ghost_element_hover)
+                                        .border_color(colors.border_variant)
+                                })
+                        }
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_step(step, cx);
+                    }))
+                    .child(
+                        h_flex()
+                            .size(px(18.))
+                            .justify_center()
+                            .items_center()
+                            .rounded_full()
+                            .text_size(px(11.))
+                            .map(|this| {
+                                if is_active {
+                                    this.bg(colors.icon_accent)
+                                        .text_color(colors.editor_background)
+                                } else {
+                                    this.bg(colors.element_background)
+                                        .text_color(colors.text_muted)
+                                }
+                            })
+                            .child(format!("{step_number}")),
+                    )
+                    .child(
+                        Label::new(step.label())
+                            .size(LabelSize::Small)
+                            .color(if is_active {
+                                Color::Default
+                            } else {
+                                Color::Muted
+                            }),
+                    )
+            }))
+    }
+
     fn render_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        crate::basics_page::render_basics_page(cx).into_any_element()
+        let content = match self.active_step {
+            OnboardingStep::Commenting => self.comment_demo.clone().into_any_element(),
+            OnboardingStep::Preferences => {
+                crate::basics_page::render_basics_page(cx).into_any_element()
+            }
+        };
+
+        let direction = self.transition_direction;
+        div()
+            .w_full()
+            .child(content)
+            .with_animation(
+                (
+                    SharedString::from(format!("onboarding-step-content-{}", self.active_step.index())),
+                    self.transition_generation,
+                ),
+                Animation::new(Duration::from_millis(240)).with_easing(ease_out_quint()),
+                move |this, delta| {
+                    this.opacity(delta)
+                        .ml(px((1.0 - delta) * 18.0 * direction))
+                },
+            )
+            .into_any_element()
     }
 }
 
@@ -279,29 +418,63 @@ impl Render for Onboarding {
                             .w_full()
                             .gap_4()
                             .justify_between()
+                            .items_center()
                             .child(
                                 h_flex()
                                     .gap_4()
+                                    .items_center()
                                     .child(img("images/difft_logo.png").size(rems(2.5)).flex_none())
                                     .child(
                                         Headline::new("Welcome to Difft").size(HeadlineSize::Small),
                                     ),
                             )
-                            .child({
-                                Button::new("finish_setup", "Finish Setup")
-                                    .style(ButtonStyle::Filled)
-                                    .size(ButtonSize::Medium)
-                                    .width(rems_from_px(200_f32))
-                                    .key_binding(KeyBinding::for_action_in(
-                                        &Finish,
-                                        &self.focus_handle,
-                                        cx,
-                                    ))
-                                    .on_click(|_, window, cx| {
-                                        window.dispatch_action(Finish.boxed_clone(), cx);
-                                    })
+                            .child(match self.active_step {
+                                OnboardingStep::Commenting => h_flex()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("onboarding_continue", "Continue")
+                                            .style(ButtonStyle::Filled)
+                                            .size(ButtonSize::Medium)
+                                            .end_icon(
+                                                Icon::new(IconName::ArrowRight)
+                                                    .size(IconSize::Small),
+                                            )
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.set_step(OnboardingStep::Preferences, cx);
+                                            })),
+                                    )
+                                    .into_any_element(),
+                                OnboardingStep::Preferences => h_flex()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("onboarding_back", "Back")
+                                            .style(ButtonStyle::Outlined)
+                                            .size(ButtonSize::Medium)
+                                            .start_icon(
+                                                Icon::new(IconName::ArrowLeft)
+                                                    .size(IconSize::Small),
+                                            )
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.set_step(OnboardingStep::Commenting, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("finish_setup", "Finish Setup")
+                                            .style(ButtonStyle::Filled)
+                                            .size(ButtonSize::Medium)
+                                            .key_binding(KeyBinding::for_action_in(
+                                                &Finish,
+                                                &self.focus_handle,
+                                                cx,
+                                            ))
+                                            .on_click(|_, window, cx| {
+                                                window.dispatch_action(Finish.boxed_clone(), cx);
+                                            }),
+                                    )
+                                    .into_any_element(),
                             }),
                     )
+                    .child(self.render_step_switcher(cx))
                     .child(Divider::horizontal().color(ui::DividerColor::BorderVariant)),
             )
             .child(
@@ -353,13 +526,19 @@ impl Item for Onboarding {
     fn clone_on_split(
         &self,
         _workspace_id: Option<WorkspaceId>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<Option<Entity<Self>>> {
+        let comment_demo = cx.new(|cx| CommentDemo::new(Some(window), cx));
+        let active_step = self.active_step;
         Task::ready(Some(cx.new(|cx| Onboarding {
             workspace: self.workspace.clone(),
             scroll_handle: ScrollHandle::new(),
             focus_handle: cx.focus_handle(),
+            active_step,
+            transition_direction: 1.0,
+            transition_generation: 0,
+            comment_demo,
             _settings_subscription: cx.observe_global::<SettingsStore>(move |_, cx| cx.notify()),
         })))
     }
@@ -555,7 +734,9 @@ impl workspace::SerializableItem for Onboarding {
         let db = persistence::OnboardingPagesDb::global(cx);
         window.spawn(cx, async move |cx| {
             if let Some(_) = db.get_onboarding_page(item_id, workspace_id)? {
-                workspace.update(cx, |workspace, cx| Onboarding::new(workspace, cx))
+                workspace.update_in(cx, |workspace, window, cx| {
+                    Onboarding::new(workspace, window, cx)
+                })
             } else {
                 Err(anyhow::anyhow!("No onboarding page to deserialize"))
             }

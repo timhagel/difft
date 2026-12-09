@@ -17,6 +17,10 @@
 
 Difft opens a branch's changes as one diff, with go-to-definition, diagnostics, and formatting from your language servers. Comment on any line, then send the comments to your coding agent.
 
+<p align="center">
+  <img src="./docs/difft/comment-demo.gif" width="820" alt="Leaving an inline review comment on a diff and sending it in Difft" />
+</p>
+
 ## What you get
 
 - **The whole branch in one tab.** Every repository gets a pinned diff against its base branch.

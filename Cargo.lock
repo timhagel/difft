@@ -9356,6 +9356,7 @@ dependencies = [
  "theme",
  "theme_settings",
  "ui",
+ "ui_input",
  "util",
  "vim_mode_setting",
  "workspace",

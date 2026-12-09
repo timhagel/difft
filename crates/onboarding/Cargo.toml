@@ -10,7 +10,6 @@ workspace = true
 
 [lib]
 path = "src/onboarding.rs"
-test = false
 doctest = false
 
 [features]
@@ -38,6 +37,7 @@ telemetry.workspace = true
 theme.workspace = true
 theme_settings.workspace = true
 ui.workspace = true
+ui_input.workspace = true
 util.workspace = true
 vim_mode_setting.workspace = true
 workspace.workspace = true
@@ -46,6 +46,7 @@ zlog.workspace = true
 
 [dev-dependencies]
 db = {workspace = true, features = ["test-support"]}
+gpui = {workspace = true, features = ["test-support"]}
 
 [package.metadata.cargo-shear]
 ignored = ["component", "documented"]
