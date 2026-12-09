@@ -1408,7 +1408,8 @@ fn open_about_window(cx: &mut App) {
         fn new(cx: &mut Context<Self>) -> Self {
             let release_channel = ReleaseChannel::global(cx);
             let release_channel_name = release_channel.display_name();
-            let full_version: SharedString = AppVersion::global(cx).to_string().into();
+            let full_version: SharedString =
+                format!("Based on Zed {}", AppVersion::global(cx)).into();
             let version = env!("CARGO_PKG_VERSION");
 
             let debug = if cfg!(debug_assertions) {
@@ -1437,11 +1438,11 @@ fn open_about_window(cx: &mut App) {
             let content = match self.commit.as_ref() {
                 Some(commit) => {
                     format!(
-                        "{}\nCommit: {}\nVersion: {}",
+                        "{}\nCommit: {}\n{}",
                         self.message, commit, self.full_version
                     )
                 }
-                None => format!("{}\nVersion: {}", self.message, self.full_version),
+                None => format!("{}\n{}", self.message, self.full_version),
             };
             cx.write_to_clipboard(ClipboardItem::new_string(content));
             window.remove_window();

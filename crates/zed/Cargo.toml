@@ -2,7 +2,7 @@
 description = "A fast native Git diff review tool."
 edition.workspace = true
 name = "difft"
-version = "1.32.0"
+version = "0.1.0-alpha"
 publish.workspace = true
 license = "GPL-3.0-or-later"
 default-run = "difft"

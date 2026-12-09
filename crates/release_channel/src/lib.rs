@@ -94,6 +94,11 @@ impl Global for GlobalAppVersion {}
 /// The version of Difft.
 pub struct AppVersion;
 
+/// The Zed release Difft is based on. Zed's servers match extension and remote
+/// server downloads against the app version, so [`AppVersion`] reports this
+/// instead of Difft's own version.
+pub const ZED_BASE_VERSION: &str = "1.32.0";
+
 impl AppVersion {
     /// Load the app version from env.
     pub fn load(
