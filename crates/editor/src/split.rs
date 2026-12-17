@@ -4932,6 +4932,155 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn test_file_comment_stays_below_file_header(cx: &mut gpui::TestAppContext) {
+        use crate::{DisplayRow, RowExt as _};
+        use rope::Point;
+
+        let (editor, mut cx) = init_test(cx, SoftWrap::None, DiffViewStyle::Split).await;
+        let rhs_editor = editor.read_with(cx, |editor, _| editor.rhs_editor.clone());
+        let lhs_editor =
+            editor.read_with(cx, |editor, _| editor.lhs.as_ref().unwrap().editor.clone());
+
+        let (first_buffer, first_diff) = buffer_with_diff("one\n", "one\n", &mut cx);
+        // `buffer_with_diff` makes buffers without a file, which can't have
+        // file comments.
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree("/root", serde_json::json!({ "b.rs": "a\nb\nc\nd\n" }))
+            .await;
+        let project = Project::test(fs as Arc<dyn fs::Fs>, ["/root".as_ref()], cx).await;
+        let buffer = project
+            .update(cx, |project, cx| {
+                project.open_local_buffer("/root/b.rs", cx)
+            })
+            .await
+            .unwrap();
+        let diff = cx.new(|cx| {
+            BufferDiff::new_with_base_text(
+                "GONE\nGONE\na\nb\nc\nOLD\nd\n",
+                &buffer.read(cx).text_snapshot(),
+                cx,
+            )
+        });
+        let show_second_file_from = |row: u32, cx: &mut VisualTestContext| {
+            editor.update(cx, |editor, cx| {
+                editor.update_excerpts_for_path(
+                    PathKey::sorted(1),
+                    buffer.clone(),
+                    vec![Point::new(row, 0)..Point::new(3, 1)],
+                    0,
+                    diff.clone(),
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+        };
+        editor.update(cx, |editor, cx| {
+            editor.update_excerpts_for_path(
+                PathKey::sorted(0),
+                first_buffer.clone(),
+                vec![Point::new(0, 0)..Point::new(0, 3)],
+                0,
+                first_diff.clone(),
+                cx,
+            );
+        });
+        show_second_file_from(2, cx);
+
+        let buffer_id = buffer.read_with(cx, |buffer, _| buffer.remote_id());
+        rhs_editor.update_in(cx, |editor, window, cx| {
+            editor.show_file_review_overlay(buffer_id, window, cx);
+            assert_eq!(editor.diff_review_overlays.len(), 1);
+        });
+        cx.run_until_parked();
+
+        let assert_below_header = |cx: &mut VisualTestContext| {
+            let block_id =
+                rhs_editor.read_with(cx, |editor, _| editor.diff_review_overlays[0].block_id);
+            let balancing_id = lhs_editor.read_with(cx, |lhs_editor, cx| {
+                let companion = lhs_editor
+                    .display_map
+                    .read(cx)
+                    .companion()
+                    .unwrap()
+                    .read(cx);
+                let mapping = companion
+                    .custom_block_to_balancing_block(rhs_editor.read(cx).display_map.entity_id());
+                *mapping.borrow().get(&block_id).unwrap()
+            });
+            for (editor, block_id) in [(&rhs_editor, block_id), (&lhs_editor, balancing_id)] {
+                editor.update_in(cx, |editor, window, cx| {
+                    let snapshot = editor.snapshot(window, cx);
+                    let blocks = snapshot
+                        .blocks_in_range(DisplayRow(0)..snapshot.max_point().row().next_row())
+                        .collect::<Vec<_>>();
+                    let index = blocks
+                        .iter()
+                        .position(|(_, block)| {
+                            block.id() == crate::display_map::BlockId::Custom(block_id)
+                        })
+                        .unwrap();
+                    let (header_row, header) = blocks[index - 1];
+                    assert!(header.is_buffer_header(), "{blocks:?}");
+                    assert_eq!(
+                        header_row.0 + header.height(),
+                        blocks[index].0.0,
+                        "{}\n{blocks:?}",
+                        snapshot.text()
+                    );
+                });
+            }
+        };
+        assert_below_header(cx);
+
+        // The first line isn't visible here, and edits drop comments on lines
+        // that went away. A comment on the file must not count as one.
+        rhs_editor.update_in(cx, |editor, window, cx| {
+            editor.show_file_review_overlay(buffer_id, window, cx);
+            let prompt_editor = editor.diff_review_prompt_editor().unwrap().clone();
+            prompt_editor.update(cx, |prompt_editor, cx| {
+                prompt_editor.set_text("Split this file", window, cx)
+            });
+            editor.submit_diff_review_comment(window, cx);
+            assert_eq!(editor.review_comments_for_export(cx).len(), 1);
+        });
+        buffer.update(cx, |buffer, cx| {
+            buffer.edit([(Point::new(2, 1)..Point::new(2, 1), "x")], None, cx);
+        });
+        cx.run_until_parked();
+        rhs_editor.read_with(cx, |editor, cx| {
+            let exports = editor.review_comments_for_export(cx);
+            assert_eq!(exports.len(), 1);
+            assert_eq!(exports[0].lines, None);
+        });
+
+        // The lines removed at the file's start get a spacer on the right side,
+        // which must go below the comment.
+        show_second_file_from(0, cx);
+        assert_below_header(cx);
+        for (buffer, point) in [
+            (&first_buffer, Point::new(0, 3)),
+            (&buffer, Point::new(0, 1)),
+            (&buffer, Point::new(2, 1)),
+        ] {
+            buffer.update(cx, |buffer, cx| {
+                buffer.edit([(point..point, "y")], None, cx);
+            });
+            cx.run_until_parked();
+            assert_below_header(cx);
+            editor.update(cx, |editor, cx| editor.check_invariants(true, cx));
+        }
+
+        // The sticky header's button works from further down in the file.
+        rhs_editor.update_in(cx, |editor, window, cx| {
+            let header_row = 3.;
+            editor.set_scroll_position(gpui::Point::new(0., 8.), window, cx);
+            assert!(editor.scroll_position(cx).y > header_row);
+            editor.show_file_review_overlay(buffer_id, window, cx);
+            assert_eq!(editor.scroll_position(cx).y, header_row);
+        });
+    }
+
+    #[gpui::test]
     async fn test_custom_block_deletion_and_resplit_sync(cx: &mut gpui::TestAppContext) {
         use rope::Point;
         use unindent::Unindent as _;

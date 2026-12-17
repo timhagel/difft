@@ -726,6 +726,9 @@ pub(crate) fn render_buffer_header(
     let show_open_file_button =
         can_open_excerpts && relative_path.is_some() && (is_selected || header_hovered);
 
+    let show_comment_button =
+        editor_read.show_diff_review_button() && file.is_some() && (is_selected || header_hovered);
+
     let header = div()
         .id(("buffer-header", buffer_id.to_proto()))
         .on_hover(move |hovered, _window, cx| {
@@ -953,6 +956,23 @@ pub(crate) fn render_buffer_header(
                                         added as usize,
                                         removed as usize,
                                     )))
+                                })
+                                .when(show_comment_button, |this| {
+                                    this.child(
+                                        Button::new("comment-on-file-button", "Comment on File")
+                                            .style(ButtonStyle::OutlinedCustom(
+                                                cx.theme().colors().border.opacity(0.6),
+                                            ))
+                                            .layer(ui::ElevationIndex::ElevatedSurface)
+                                            .on_click(window.listener_for(
+                                                editor,
+                                                move |editor, _: &ClickEvent, window, cx| {
+                                                    editor.show_file_review_overlay(
+                                                        buffer_id, window, cx,
+                                                    );
+                                                },
+                                            )),
+                                    )
                                 })
                                 .when(show_open_file_button, |this| {
                                     this.child(

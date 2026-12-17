@@ -164,6 +164,8 @@ pub(super) struct DiffHunkKey {
     pub(super) file_path: Arc<util::rel_path::RelPath>,
     /// An anchor at the start of the hunk. This tracks position as the buffer changes.
     pub(super) hunk_start_anchor: Anchor,
+    // A line comment at the start of a file can resolve to the same point.
+    pub(super) is_whole_file: bool,
 }
 
 /// A review comment stored locally until it is exported.
@@ -179,6 +181,12 @@ pub(super) struct StoredReviewComment {
     pub(super) is_editing: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ReviewCommentLines {
+    pub start_line: usize,
+    pub end_line: usize,
+}
+
 /// A review comment flattened for export (Markdown / JSON) outside the editor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ReviewCommentExport {
@@ -188,11 +196,9 @@ pub struct ReviewCommentExport {
     pub id: usize,
     /// Path of the file relative to the worktree root.
     pub file_path: String,
-    /// First line the comment anchors to, 1-indexed.
-    pub start_line: usize,
-    /// Last line the comment anchors to, 1-indexed. Equals `start_line` for
-    /// single-line comments.
-    pub end_line: usize,
+    /// Inclusive, one-based line numbers. Omitted for whole-file comments.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<ReviewCommentLines>,
     /// The comment text entered by the reviewer.
     pub comment: String,
     /// The reviewed lines, truncated to `REVIEW_EXCERPT_MAX_LINES`.
@@ -206,12 +212,19 @@ const REVIEW_EXCERPT_MAX_LINES: usize = 20;
 impl ReviewCommentExport {
     /// Markdown rendering as a heading line plus the comment body.
     pub fn to_markdown(&self) -> String {
-        let range = if self.start_line == self.end_line {
-            format!("{}:{}", self.file_path, self.start_line)
-        } else {
-            format!("{}:{}-{}", self.file_path, self.start_line, self.end_line)
+        let location = match self.lines {
+            None => format!("`{}` (whole file)", self.file_path),
+            Some(lines) if lines.start_line == lines.end_line => {
+                format!("`{}:{}`", self.file_path, lines.start_line)
+            }
+            Some(lines) => {
+                format!(
+                    "`{}:{}-{}`",
+                    self.file_path, lines.start_line, lines.end_line
+                )
+            }
         };
-        format!("### `{}`\n\n{}\n", range, self.comment)
+        format!("### {}\n\n{}\n", location, self.comment)
     }
 }
 
@@ -626,7 +639,58 @@ impl Editor {
         let new_hunk_key = DiffHunkKey {
             file_path,
             hunk_start_anchor,
+            is_whole_file: false,
         };
+        self.open_diff_review_input(anchor_range, new_hunk_key, window, cx);
+    }
+
+    /// Opens the input for a comment on a whole file, below the file's header.
+    pub fn show_file_review_overlay(
+        &mut self,
+        buffer_id: BufferId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.unfold_buffer(buffer_id, cx);
+        let snapshot = self.buffer.read(cx).snapshot(cx);
+        let Some(file) = snapshot
+            .buffer_for_id(buffer_id)
+            .and_then(|buffer| buffer.file())
+        else {
+            return;
+        };
+        let Some(anchor) = snapshot.anchor_in_buffer(text::Anchor::min_for_buffer(buffer_id))
+        else {
+            return;
+        };
+        let key = DiffHunkKey {
+            file_path: file.path().clone(),
+            hunk_start_anchor: anchor,
+            is_whole_file: true,
+        };
+        let Some(block_id) = self.open_diff_review_input(anchor..anchor, key, window, cx) else {
+            return;
+        };
+        // The pinned header can be clicked while the input is above the viewport.
+        let Some(block_row) = self.row_for_block(block_id, cx) else {
+            return;
+        };
+        let header_row = block_row.as_f64() - f64::from(FILE_HEADER_HEIGHT);
+        let mut scroll_position = self.scroll_position(cx);
+        if scroll_position.y > header_row {
+            scroll_position.y = header_row;
+            self.set_scroll_position(scroll_position, window, cx);
+        }
+    }
+
+    fn open_diff_review_input(
+        &mut self,
+        anchor_range: Range<Anchor>,
+        new_hunk_key: DiffHunkKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<CustomBlockId> {
+        let buffer_snapshot = self.buffer.read(cx).snapshot(cx);
 
         // Check if we already have an overlay for this hunk
         if let Some(existing_overlay) = self.diff_review_overlays.iter().find(|overlay| {
@@ -635,7 +699,7 @@ impl Editor {
             // Just focus the existing overlay's prompt editor
             let focus_handle = existing_overlay.prompt_editor.focus_handle(cx);
             window.focus(&focus_handle, cx);
-            return;
+            return Some(existing_overlay.block_id);
         }
 
         // Dismiss overlays that have no comments for their hunks
@@ -650,18 +714,25 @@ impl Editor {
                 .map(|user| user.avatar_uri.clone())
         });
 
-        // Create anchor at the end of the last row so the block appears immediately below it
-        // Use multibuffer coordinates for anchor creation
-        let line_len = buffer_snapshot.line_len(end_multi_buffer_row);
-        let anchor = buffer_snapshot.anchor_after(Point::new(end_multi_buffer_row.0, line_len));
-
-        // Use the hunk key we already computed
         let hunk_key = new_hunk_key;
+        let (placement, placeholder) = if hunk_key.is_whole_file {
+            (
+                BlockPlacement::Above(hunk_key.hunk_start_anchor),
+                "Comment on this file…",
+            )
+        } else {
+            (
+                BlockPlacement::Below(
+                    buffer_snapshot.anchor_after(anchor_range.end.to_point(&buffer_snapshot)),
+                ),
+                "Add a review comment...",
+            )
+        };
 
         // Create the prompt editor for the review input
         let prompt_editor = cx.new(|cx| {
             let mut editor = Editor::single_line(window, cx);
-            editor.set_placeholder_text("Add a review comment...", window, cx);
+            editor.set_placeholder_text(placeholder, window, cx);
             editor
         });
 
@@ -689,7 +760,7 @@ impl Editor {
         let editor_handle = cx.entity().downgrade();
         let block = BlockProperties {
             style: BlockStyle::Sticky,
-            placement: BlockPlacement::Below(anchor),
+            placement,
             height: Some(initial_height),
             render: Arc::new(move |cx| {
                 Self::render_diff_review_overlay(
@@ -705,7 +776,7 @@ impl Editor {
         let block_ids = self.insert_blocks([block], None, cx);
         let Some(block_id) = block_ids.into_iter().next() else {
             log::error!("Failed to insert diff review overlay block");
-            return;
+            return None;
         };
 
         self.diff_review_overlays.push(DiffReviewOverlay {
@@ -725,6 +796,7 @@ impl Editor {
         window.focus(&focus_handle, cx);
 
         cx.notify();
+        Some(block_id)
     }
 
     /// Stores the diff review comment locally.
@@ -763,11 +835,11 @@ impl Editor {
         cx.notify();
     }
 
-    /// Returns the prompt editor for the diff review overlay, if one is active.
+    /// Returns the prompt editor of the most recently inserted review overlay.
     /// This is primarily used for testing.
     pub fn diff_review_prompt_editor(&self) -> Option<&Entity<Editor>> {
         self.diff_review_overlays
-            .first()
+            .last()
             .map(|overlay| &overlay.prompt_editor)
     }
 
@@ -789,33 +861,41 @@ impl Editor {
         let mut exports = Vec::new();
         for (hunk_key, comments) in &self.stored_review_comments {
             for comment in comments {
-                let start_point = comment.range.start.to_point(&snapshot);
-                let end_point = comment.range.end.to_point(&snapshot);
-                let start_row = snapshot
-                    .point_to_buffer_point(start_point)
-                    .map(|(_, point)| point.row)
-                    .unwrap_or(start_point.row);
-                let end_row = snapshot
-                    .point_to_buffer_point(end_point)
-                    .map(|(_, point)| point.row)
-                    .unwrap_or(end_point.row);
-                let excerpt_range = Point::new(start_point.row, 0)
-                    ..Point::new(
-                        end_point.row,
-                        snapshot.line_len(MultiBufferRow(end_point.row)),
-                    );
-                let code_excerpt = snapshot
-                    .text_for_range(excerpt_range)
-                    .collect::<String>()
-                    .lines()
-                    .take(REVIEW_EXCERPT_MAX_LINES)
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let (lines, code_excerpt) = if hunk_key.is_whole_file {
+                    (None, String::new())
+                } else {
+                    let start_point = comment.range.start.to_point(&snapshot);
+                    let end_point = comment.range.end.to_point(&snapshot);
+                    let start_row = snapshot
+                        .point_to_buffer_point(start_point)
+                        .map(|(_, point)| point.row)
+                        .unwrap_or(start_point.row);
+                    let end_row = snapshot
+                        .point_to_buffer_point(end_point)
+                        .map(|(_, point)| point.row)
+                        .unwrap_or(end_point.row);
+                    let excerpt_range = Point::new(start_point.row, 0)
+                        ..Point::new(
+                            end_point.row,
+                            snapshot.line_len(MultiBufferRow(end_point.row)),
+                        );
+                    let code_excerpt = snapshot
+                        .text_for_range(excerpt_range)
+                        .collect::<String>()
+                        .lines()
+                        .take(REVIEW_EXCERPT_MAX_LINES)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let lines = ReviewCommentLines {
+                        start_line: start_row as usize + 1,
+                        end_line: end_row as usize + 1,
+                    };
+                    (Some(lines), code_excerpt)
+                };
                 exports.push(ReviewCommentExport {
                     id: comment.id,
                     file_path: hunk_key.file_path.to_string(),
-                    start_line: start_row as usize + 1,
-                    end_line: end_row as usize + 1,
+                    lines,
                     comment: comment.comment.clone(),
                     code_excerpt,
                 });
@@ -872,13 +952,12 @@ impl Editor {
         let stored_comment = StoredReviewComment::new(id, comment, anchor_range);
 
         let snapshot = self.buffer.read(cx).snapshot(cx);
-        let key_point = hunk_key.hunk_start_anchor.to_point(&snapshot);
-
         // Find existing entry for this hunk or add a new one
-        if let Some((_, comments)) = self.stored_review_comments.iter_mut().find(|(k, _)| {
-            k.file_path == hunk_key.file_path
-                && k.hunk_start_anchor.to_point(&snapshot) == key_point
-        }) {
+        if let Some((_, comments)) = self
+            .stored_review_comments
+            .iter_mut()
+            .find(|(k, _)| Self::hunk_keys_match(k, &hunk_key, &snapshot))
+        {
             comments.push(stored_comment);
         } else {
             self.stored_review_comments
@@ -1241,12 +1320,9 @@ impl Editor {
         key: &DiffHunkKey,
         snapshot: &MultiBufferSnapshot,
     ) -> &'a [StoredReviewComment] {
-        let key_point = key.hunk_start_anchor.to_point(snapshot);
         self.stored_review_comments
             .iter()
-            .find(|(k, _)| {
-                k.file_path == key.file_path && k.hunk_start_anchor.to_point(snapshot) == key_point
-            })
+            .find(|(k, _)| Self::hunk_keys_match(k, key, snapshot))
             .map(|(_, comments)| comments.as_slice())
             .unwrap_or(&[])
     }
@@ -1257,12 +1333,9 @@ impl Editor {
         key: &DiffHunkKey,
         snapshot: &MultiBufferSnapshot,
     ) -> usize {
-        let key_point = key.hunk_start_anchor.to_point(snapshot);
         self.stored_review_comments
             .iter()
-            .find(|(k, _)| {
-                k.file_path == key.file_path && k.hunk_start_anchor.to_point(snapshot) == key_point
-            })
+            .find(|(k, _)| Self::hunk_keys_match(k, key, snapshot))
             .map(|(_, v)| v.len())
             .unwrap_or(0)
     }
@@ -1328,14 +1401,25 @@ impl Editor {
         let snapshot = self.buffer.read(cx).snapshot(cx);
         let original_count = self.total_review_comment_count();
 
+        // Anchors outside the visible excerpts are invalid. A file's start often
+        // is, so comments on a file stay as long as any of the file is shown.
+        let is_anchor_valid = |hunk_key: &DiffHunkKey, anchor: &Anchor| {
+            if hunk_key.is_whole_file {
+                snapshot.anchor_to_buffer_anchor(*anchor).is_some()
+            } else {
+                anchor.is_valid(&snapshot)
+            }
+        };
+
         // Remove comments with invalid hunk anchors
         self.stored_review_comments
-            .retain(|(hunk_key, _)| hunk_key.hunk_start_anchor.is_valid(&snapshot));
+            .retain(|(hunk_key, _)| is_anchor_valid(hunk_key, &hunk_key.hunk_start_anchor));
 
         // Also clean up individual comments with invalid anchor ranges
-        for (_, comments) in &mut self.stored_review_comments {
+        for (hunk_key, comments) in &mut self.stored_review_comments {
             comments.retain(|comment| {
-                comment.range.start.is_valid(&snapshot) && comment.range.end.is_valid(&snapshot)
+                is_anchor_valid(hunk_key, &comment.range.start)
+                    && is_anchor_valid(hunk_key, &comment.range.end)
             });
         }
 
@@ -2629,7 +2713,8 @@ impl Editor {
 
     /// Compares two DiffHunkKeys for equality by resolving their anchors.
     fn hunk_keys_match(a: &DiffHunkKey, b: &DiffHunkKey, snapshot: &MultiBufferSnapshot) -> bool {
-        a.file_path == b.file_path
+        a.is_whole_file == b.is_whole_file
+            && a.file_path == b.file_path
             && a.hunk_start_anchor.to_point(snapshot) == b.hunk_start_anchor.to_point(snapshot)
     }
 
@@ -2720,6 +2805,15 @@ impl Editor {
             .px_2()
             .pb_2()
             .gap_2()
+            .when(hunk_key.is_whole_file, |el| {
+                el.child(
+                    h_flex().w_full().px_2().child(
+                        Label::new("Whole File")
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    ),
+                )
+            })
             // Line range indicator (only shown for multi-line selections or multiple excerpts)
             .when_some(line_ranges, |el, ranges| {
                 let label = format_line_ranges(&ranges);

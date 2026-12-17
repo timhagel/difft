@@ -2,6 +2,8 @@
 
 **Send Review** (`Cmd-Enter`) sends your comments to an agent. **Copy Review** copies them as Markdown.
 
+To comment on a whole file, hover its header and click **Comment on File**. These comments are sent as `### path (whole file)` in Markdown, and without `start_line` or `end_line` in JSON.
+
 ## Send to a program
 
 Difft writes the review to the program's stdin:

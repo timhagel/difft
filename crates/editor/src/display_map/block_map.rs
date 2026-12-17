@@ -1129,7 +1129,7 @@ impl BlockMap {
                 ));
             }
 
-            BlockMap::sort_blocks(&mut blocks_in_edit);
+            BlockMap::sort_blocks(&mut blocks_in_edit, buffer);
 
             // For each of these blocks, insert a new isomorphic transform preceding the block,
             // and then insert the block itself.
@@ -1566,7 +1566,28 @@ impl BlockMap {
     }
 
     #[ztracing::instrument(skip_all)]
-    fn sort_blocks(blocks: &mut Vec<(BlockPlacement<WrapRow>, Block)>) {
+    fn sort_blocks(
+        blocks: &mut Vec<(BlockPlacement<WrapRow>, Block)>,
+        buffer: &MultiBufferSnapshot,
+    ) {
+        // A spacer at a file's start stands in for lines of that file, so
+        // blocks that belong above the whole file go before it. Without file
+        // headers, spacers have to stay first, because syncing only discards
+        // outdated spacers that aren't preceded by another block.
+        let spacer_order = |block: &Block| match block {
+            Block::Custom(block)
+                if buffer.show_headers()
+                    && matches!(
+                        block.placement,
+                        BlockPlacement::Above(anchor)
+                            if buffer_start(buffer, anchor) == Some(anchor)
+                    ) =>
+            {
+                0
+            }
+            Block::Spacer { .. } => 1,
+            _ => 2,
+        };
         blocks.sort_unstable_by(|(placement_a, block_a), (placement_b, block_b)| {
             placement_a
                 .start()
@@ -1606,12 +1627,14 @@ impl BlockMap {
                         Block::Spacer { .. } | Block::Custom(_),
                         Block::ExcerptBoundary { .. } | Block::BufferHeader { .. },
                     ) => Ordering::Greater,
-                    (Block::Spacer { .. }, Block::Custom(_)) => Ordering::Less,
-                    (Block::Custom(_), Block::Spacer { .. }) => Ordering::Greater,
-                    (Block::Custom(block_a), Block::Custom(block_b)) => block_a
-                        .priority
-                        .cmp(&block_b.priority)
-                        .then_with(|| block_a.id.cmp(&block_b.id)),
+                    (Block::Spacer { .. }, Block::Custom(_))
+                    | (Block::Custom(_), Block::Spacer { .. }) => {
+                        spacer_order(block_a).cmp(&spacer_order(block_b))
+                    }
+                    (Block::Custom(custom_a), Block::Custom(custom_b)) => spacer_order(block_a)
+                        .cmp(&spacer_order(block_b))
+                        .then_with(|| custom_a.priority.cmp(&custom_b.priority))
+                        .then_with(|| custom_a.id.cmp(&custom_b.id)),
                     _ => {
                         unreachable!("comparing blocks: {block_a:?} vs {block_b:?}")
                     }
@@ -1746,6 +1769,12 @@ impl BlockMapReader<'_> {
     }
 }
 
+/// The anchor at the start of the buffer that `anchor` is in.
+fn buffer_start(snapshot: &MultiBufferSnapshot, anchor: Anchor) -> Option<Anchor> {
+    let (_, buffer) = snapshot.anchor_to_buffer_anchor(anchor)?;
+    snapshot.anchor_in_buffer(text::Anchor::min_for_buffer(buffer.remote_id()))
+}
+
 pub(crate) fn balancing_block(
     my_block: &BlockProperties<Anchor>,
     my_snapshot: &MultiBufferSnapshot,
@@ -1761,7 +1790,20 @@ pub(crate) fn balancing_block(
         their_snapshot,
         my_point,
     );
-    let their_anchor = their_snapshot.anchor_at(their_range.start, my_anchor.bias());
+    let mut their_anchor = their_snapshot.anchor_at(their_range.start, my_anchor.bias());
+    if let Some(their_buffer_start) = buffer_start(their_snapshot, their_anchor) {
+        if buffer_start(my_snapshot, *my_anchor) == Some(*my_anchor) {
+            // A block at the start of a buffer stays above the first visible
+            // line when more of the buffer is expanded. The converted point
+            // would instead stick to the line that is first right now.
+            their_anchor = their_buffer_start;
+        } else if their_anchor == their_buffer_start {
+            // A block inside lines added at the top also converts to the start
+            // of their buffer. The other bias keeps it apart from blocks above
+            // the whole file, which go before spacers.
+            their_anchor = their_snapshot.anchor_at(their_range.start, Bias::Right);
+        }
+    }
     let their_placement = match my_block.placement {
         BlockPlacement::Above(_) => BlockPlacement::Above(their_anchor),
         BlockPlacement::Below(_) => {
@@ -4335,7 +4377,7 @@ mod tests {
                 },
             ));
 
-            BlockMap::sort_blocks(&mut expected_blocks);
+            BlockMap::sort_blocks(&mut expected_blocks, &buffer_snapshot);
 
             for (placement, block) in &expected_blocks {
                 log::info!(
