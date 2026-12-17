@@ -1,20 +1,35 @@
-## Summary
+<!--
+Solve one underlying problem or change per PR. The same requirements apply to drafts.
+Use a clear, imperative PR title with an optional crate prefix (for example, "git_ui: Add whole-file review comments").
+-->
 
-What problem does this solve, how, and why does this change matter?
-Use "Closes #123" for each issue resolved.
-Include artifacts produced when testing: before/after screenshots, GIFs, videos, benchmarks.
+## Problem
 
-## Testing
+<!-- Explain the problem or goal in a sentence or two. Include expected behavior and
+reproduction steps or platform details where relevant. Link resolved issues with "Closes #123". -->
 
-Manually test your changes; report results, mention platforms if relevant.
-How can reviewers test this easily? Include setup and steps.
+## Change
 
-## Self-review
+<!-- Explain what changed and why. If it spans multiple crates or subsystems,
+explain why those changes belong in the same PR. Split independent changes. -->
 
-- [ ] I've reviewed my diff for quality, security, reliability, and performance.
-- [ ] UI changes follow the [checklist](https://zed.dev/docs/development/ui-checklist).
-- [ ] Tests cover the new or changed behavior.
+## Verification
 
-Release Notes:
+<!-- Describe the focused tests or manual checks you ran (for example, `cargo test -p <crate>`
+or manual steps in `cargo build -p difft`) and the observed results. State anything you could
+not check. "Tests pass" alone is insufficient; broad workspace-wide checks are not required.
 
-- N/A or Added/Fixed/Improved ...
+For UI changes, include clear before/after screenshots, or a short recording when motion,
+timing, or interaction details matter. Publish longer reports, comparisons, or walkthroughs
+to the PR Artifacts tab (`gh pr-artifact publish`), or attach/link them here. Never commit
+PR-only assets. -->
+
+## Checklist
+
+- [ ] Built and manually tested in Difft (`cargo build -p difft`)
+- [ ] Added or updated focused tests for changed behavior (when applicable)
+- [ ] Checked `./script/clippy -p <crate>` and `cargo fmt --check` on touched crates
+- [ ] Updated docs in `docs/difft/` if user-facing behavior or settings changed
+- [ ] (Optional) Published verification artifacts (screenshots, recordings, walkthroughs, or reports) via `gh pr-artifact publish`
+
+<!-- If you used an agent, end with the model and harness that did the work. -->
