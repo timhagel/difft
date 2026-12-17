@@ -1105,6 +1105,22 @@
     // `format` can be "markdown" or "json".
     "command": null,
   },
+  // The agent "Start Review" runs on a pull request.
+  "pr_review": {
+    // Choices: auto, t3, command
+    // - auto: T3 Code when the t3 CLI is installed, otherwise `command`.
+    // - t3: a new T3 Code thread in a worktree at the pull request's head.
+    //   The repository is added to T3 Code if it isn't a project yet.
+    // - command: the configured CLI, run in the repository.
+    "agent": "auto",
+    // The prompt arrives on stdin. Write the review as JSON to the file
+    // named by DIFFT_REVIEW_OUTPUT.
+    // Example: { "program": "claude", "args": ["-p"] }
+    "command": null,
+    // The review prompt. When null, "Edit Review Prompt" creates
+    // pr-review-prompt.md in the Difft config directory.
+    "prompt_file": null,
+  },
   "git_panel": {
     // Show "relative" or "absolute" dates in commit history.
     "date_style": "relative",

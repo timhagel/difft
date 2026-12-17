@@ -48026,7 +48026,9 @@ fn test_add_diagnostic_review_comment(cx: &mut TestAppContext) {
                 exports[0].lines,
                 Some(ReviewCommentLines {
                     start_line: 2,
-                    end_line: 3
+                    end_line: 3,
+                    start_side: ReviewCommentSide::New,
+                    side: ReviewCommentSide::New,
                 })
             );
             assert_eq!(exports[0].code_excerpt, "two three\nfour");
@@ -48628,7 +48630,7 @@ fn test_calculate_overlay_height(cx: &mut TestAppContext) {
         };
 
         // No comments: base height of 2
-        let height_no_comments = editor.calculate_overlay_height(&key, true, &snapshot);
+        let height_no_comments = editor.calculate_overlay_height(&key, true, true, &snapshot);
         assert_eq!(
             height_no_comments, 2,
             "Base height should be 2 with no comments"
@@ -48640,7 +48642,7 @@ fn test_calculate_overlay_height(cx: &mut TestAppContext) {
         let snapshot = editor.buffer().read(cx).snapshot(cx);
 
         // With comments expanded: base (2) + header (1) + 2 per comment
-        let height_expanded = editor.calculate_overlay_height(&key, true, &snapshot);
+        let height_expanded = editor.calculate_overlay_height(&key, true, true, &snapshot);
         assert_eq!(
             height_expanded,
             2 + 1 + 2, // base + header + 1 comment * 2
@@ -48648,7 +48650,7 @@ fn test_calculate_overlay_height(cx: &mut TestAppContext) {
         );
 
         // With comments collapsed: base (2) + header (1)
-        let height_collapsed = editor.calculate_overlay_height(&key, false, &snapshot);
+        let height_collapsed = editor.calculate_overlay_height(&key, false, true, &snapshot);
         assert_eq!(
             height_collapsed,
             2 + 1, // base + header only
@@ -48662,7 +48664,7 @@ fn test_calculate_overlay_height(cx: &mut TestAppContext) {
         let snapshot = editor.buffer().read(cx).snapshot(cx);
 
         // With 3 comments expanded
-        let height_3_expanded = editor.calculate_overlay_height(&key, true, &snapshot);
+        let height_3_expanded = editor.calculate_overlay_height(&key, true, true, &snapshot);
         assert_eq!(
             height_3_expanded,
             2 + 1 + (3 * 2), // base + header + 3 comments * 2
@@ -48670,7 +48672,7 @@ fn test_calculate_overlay_height(cx: &mut TestAppContext) {
         );
 
         // Collapsed height stays the same regardless of comment count
-        let height_3_collapsed = editor.calculate_overlay_height(&key, false, &snapshot);
+        let height_3_collapsed = editor.calculate_overlay_height(&key, false, true, &snapshot);
         assert_eq!(
             height_3_collapsed,
             2 + 1, // base + header only
@@ -52092,6 +52094,15 @@ fn document_color_rows(
     rows
 }
 
+fn on_line(side: ReviewCommentSide, line: u32) -> ReviewCommentLines {
+    ReviewCommentLines {
+        start_line: line,
+        end_line: line,
+        start_side: side,
+        side,
+    }
+}
+
 #[gpui::test]
 async fn test_comment_on_whole_file(cx: &mut TestAppContext) {
     init_test(cx, |_| {});
@@ -52147,6 +52158,23 @@ async fn test_comment_on_whole_file(cx: &mut TestAppContext) {
         );
         assert_eq!(exports[1].lines.unwrap().start_line, 1);
         assert_eq!(exports[1].comment, "On the first line");
+
+        let placement = ReviewCommentPlacement {
+            path: Arc::from(util::rel_path::RelPath::from_unix_str("file").unwrap()),
+            lines: None,
+            author: ReviewCommentAuthor::Agent {
+                name: "Reviewer".into(),
+            },
+            body: "Agent file comment".into(),
+            thread: None,
+        };
+        assert_eq!(
+            editor.place_review_comments(vec![placement], window, cx),
+            Vec::new()
+        );
+        assert_eq!(editor.diff_review_overlays.len(), 2);
+        assert_eq!(editor.review_comments_for_export(cx)[1].lines, None);
+
         let snapshot = editor.snapshot(window, cx);
         let (first_block_row, block) = snapshot
             .blocks_in_range(DisplayRow(0)..snapshot.max_point().row())
@@ -52158,4 +52186,225 @@ async fn test_comment_on_whole_file(cx: &mut TestAppContext) {
             crate::display_map::BlockId::Custom(editor.diff_review_overlays[0].block_id)
         );
     });
+}
+
+#[gpui::test]
+async fn test_place_review_comments_on_both_sides_of_diff(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+    let mut cx = EditorTestContext::new(cx).await;
+
+    cx.set_state("aaa\nbbb\nNEW\ncˇcc");
+    cx.set_head_text("aaa\nXXX\nbbb\nccc");
+    cx.run_until_parked();
+    cx.update_editor(|editor, window, cx| {
+        editor.expand_all_diff_hunks(&Default::default(), window, cx);
+    });
+    cx.run_until_parked();
+
+    let path: Arc<util::rel_path::RelPath> =
+        Arc::from(util::rel_path::RelPath::from_unix_str("file").unwrap());
+    let agent = ReviewCommentAuthor::Agent {
+        name: "Reviewer".into(),
+    };
+    let thread = ReviewThread {
+        id: "T_1".into(),
+        is_resolved: false,
+        is_outdated: false,
+        messages: vec![ReviewThreadMessage {
+            author: ReviewCommentAuthor::Remote {
+                login: "ada".into(),
+                avatar_uri: None,
+            },
+            body: "Is this needed?".into(),
+        }],
+    };
+    let off_diff = ReviewCommentPlacement {
+        path: path.clone(),
+        lines: Some(on_line(ReviewCommentSide::New, 40)),
+        author: agent.clone(),
+        body: "Not in the diff".into(),
+        thread: None,
+    };
+
+    cx.update_editor(|editor, window, cx| {
+        let unplaced = editor.place_review_comments(
+            vec![
+                ReviewCommentPlacement {
+                    path: path.clone(),
+                    lines: Some(on_line(ReviewCommentSide::Old, 2)),
+                    author: agent.clone(),
+                    body: "Why was XXX removed?".into(),
+                    thread: None,
+                },
+                ReviewCommentPlacement {
+                    path: path.clone(),
+                    lines: Some(on_line(ReviewCommentSide::New, 3)),
+                    author: ReviewCommentAuthor::User,
+                    body: String::new(),
+                    thread: Some(thread.clone()),
+                },
+                off_diff.clone(),
+            ],
+            window,
+            cx,
+        );
+        assert_eq!(unplaced, vec![off_diff.clone()]);
+        assert_eq!(editor.diff_review_overlays.len(), 2);
+        assert!(
+            editor
+                .diff_review_overlays
+                .iter()
+                .all(|overlay| !overlay.show_input),
+            "placed comments must not open the new-comment input"
+        );
+
+        // The thread has no draft reply yet, so only the agent's comment is
+        // waiting to be sent.
+        assert_eq!(editor.total_review_comment_count(), 1);
+        let exports = editor.review_comments_for_export(cx);
+        assert_eq!(exports.len(), 1);
+        assert_eq!(exports[0].lines, Some(on_line(ReviewCommentSide::Old, 2)));
+        assert_eq!(exports[0].code_excerpt, "XXX");
+        assert_eq!(exports[0].reply_to_thread, None);
+
+        // A new agent review replaces the old agent's comments but not threads.
+        editor.clear_agent_review_comments(cx);
+        assert_eq!(editor.total_review_comment_count(), 0);
+        assert_eq!(editor.diff_review_overlays.len(), 1);
+
+        let thread_comment_id = editor
+            .stored_review_comments
+            .iter()
+            .flat_map(|(_, comments)| comments)
+            .find(|comment| comment.thread.is_some())
+            .map(|comment| comment.id)
+            .unwrap();
+        editor.update_review_comment(thread_comment_id, "Yes, see #12".into(), cx);
+        let exports = editor.review_comments_for_export(cx);
+        let reply = exports
+            .iter()
+            .find(|export| export.id == thread_comment_id)
+            .unwrap();
+        assert_eq!(reply.lines, Some(on_line(ReviewCommentSide::New, 3)));
+        assert_eq!(reply.code_excerpt, "NEW");
+        assert_eq!(reply.reply_to_thread, Some("T_1".into()));
+
+        // Sending clears the reply but keeps the thread, which still exists
+        // on the forge.
+        let sent_ids = exports.iter().map(|export| export.id).collect::<Vec<_>>();
+        editor.remove_review_comments(&sent_ids, cx);
+        assert_eq!(editor.total_review_comment_count(), 0);
+        assert_eq!(editor.diff_review_overlays.len(), 1);
+        let remaining = editor
+            .stored_review_comments
+            .iter()
+            .flat_map(|(_, comments)| comments)
+            .collect::<Vec<_>>();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].thread.as_ref(), Some(&thread));
+        assert_eq!(remaining[0].comment, "");
+
+        // Escape closes inputs but leaves the thread on screen.
+        assert!(!editor.close_diff_review_inputs(cx));
+        assert_eq!(editor.diff_review_overlays.len(), 1);
+
+        editor.clear_review_threads(cx);
+        assert!(editor.stored_review_comments.is_empty());
+        assert!(editor.diff_review_overlays.is_empty());
+    });
+}
+
+#[gpui::test]
+async fn test_place_review_comments_on_removed_lines_without_rows(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+    let mut cx = EditorTestContext::new(cx).await;
+
+    // Collapsed hunks hide the deleted rows, as the split diff does on its
+    // right-hand side.
+    cx.set_state("aaa\nbbb\nNEW\ncˇcc");
+    cx.set_head_text("aaa\nXXX\nYYY\nbbb\nccc");
+    cx.run_until_parked();
+
+    let path: Arc<util::rel_path::RelPath> =
+        Arc::from(util::rel_path::RelPath::from_unix_str("file").unwrap());
+    let placement = |lines: ReviewCommentLines, body: &str| ReviewCommentPlacement {
+        path: path.clone(),
+        lines: Some(lines),
+        author: ReviewCommentAuthor::Agent {
+            name: "Reviewer".into(),
+        },
+        body: body.into(),
+        thread: None,
+    };
+    let removed_lines = ReviewCommentLines {
+        start_line: 2,
+        end_line: 3,
+        start_side: ReviewCommentSide::Old,
+        side: ReviewCommentSide::Old,
+    };
+    let past_end = placement(on_line(ReviewCommentSide::Old, 40), "Not in the file");
+
+    cx.update_editor(|editor, window, cx| {
+        let unplaced = editor.place_review_comments(
+            vec![
+                placement(removed_lines, "Why were these removed?"),
+                placement(on_line(ReviewCommentSide::Old, 5), "Unchanged line"),
+                past_end.clone(),
+            ],
+            window,
+            cx,
+        );
+        assert_eq!(unplaced, vec![past_end.clone()]);
+
+        let snapshot = editor.buffer.read(cx).snapshot(cx);
+        let rows = editor
+            .diff_review_overlays
+            .iter()
+            .map(|overlay| overlay.anchor_range.end.to_point(&snapshot).row)
+            .collect::<Vec<_>>();
+        assert_eq!(rows, vec![1, 3]);
+
+        let exports = editor.review_comments_for_export(cx);
+        assert_eq!(exports[0].lines, Some(removed_lines));
+        assert_eq!(exports[0].code_excerpt, "XXX\nYYY");
+        assert_eq!(exports[1].lines, Some(on_line(ReviewCommentSide::Old, 5)));
+        assert_eq!(exports[1].code_excerpt, "ccc");
+
+        let delete = DeleteReviewComment { id: exports[0].id };
+        editor.delete_review_comment(&delete, window, cx);
+        assert_eq!(
+            editor.diff_review_overlays.len(),
+            1,
+            "deleting the last comment on a line must not leave an empty block"
+        );
+    });
+}
+
+#[gpui::test]
+fn test_close_diff_review_inputs_keeps_overlays_with_comments(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+
+    let editor = cx.add_window(|window, cx| Editor::single_line(window, cx));
+    editor
+        .update(cx, |editor, window, cx| {
+            editor.show_diff_review_overlay(DisplayRow(0)..DisplayRow(0), window, cx);
+            let prompt_editor = editor.diff_review_prompt_editor().unwrap().clone();
+            prompt_editor.update(cx, |prompt_editor, cx| {
+                prompt_editor.set_text("Looks off", window, cx);
+            });
+            window.focus(&prompt_editor.focus_handle(cx), cx);
+            editor.submit_diff_review_comment(window, cx);
+            assert_eq!(editor.total_review_comment_count(), 1);
+            assert!(editor.diff_review_overlays[0].show_input);
+
+            assert!(editor.dismiss_menus_and_popups(true, window, cx));
+            assert_eq!(editor.diff_review_overlays.len(), 1);
+            assert!(!editor.diff_review_overlays[0].show_input);
+
+            // Clicking "+" on the same line shows the input again.
+            editor.show_diff_review_overlay(DisplayRow(0)..DisplayRow(0), window, cx);
+            assert_eq!(editor.diff_review_overlays.len(), 1);
+            assert!(editor.diff_review_overlays[0].show_input);
+        })
+        .unwrap();
 }

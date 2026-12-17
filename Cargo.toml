@@ -60,6 +60,7 @@ members = [
     "crates/fuzzy",
     "crates/fuzzy_nucleo",
     "crates/git",
+    "crates/git_forge",
     "crates/git_hosting_providers",
     "crates/git_ui",
     "crates/git_ui_core",
@@ -290,6 +291,7 @@ fs = { path = "crates/fs" }
 fuzzy = { path = "crates/fuzzy" }
 fuzzy_nucleo = { path = "crates/fuzzy_nucleo" }
 git = { path = "crates/git" }
+git_forge = { path = "crates/git_forge" }
 git_hosting_providers = { path = "crates/git_hosting_providers" }
 git_ui = { path = "crates/git_ui" }
 git_ui_core = { path = "crates/git_ui_core" }

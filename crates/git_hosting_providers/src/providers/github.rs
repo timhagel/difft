@@ -12,8 +12,8 @@ use url::Url;
 use urlencoding::encode;
 
 use git::{
-    BuildCommitPermalinkParams, BuildPermalinkParams, GitHostingProvider, ParsedGitRemote,
-    PullRequest, RemoteUrl,
+    BuildCommitPermalinkParams, BuildPermalinkParams, ForgeKind, GitHostingProvider,
+    ParsedGitRemote, PullRequest, RemoteUrl,
 };
 
 use crate::get_host_from_git_remote_url;
@@ -179,6 +179,10 @@ impl GitHostingProvider for Github {
         // Avatars are not supported for self-hosted GitHub instances
         // See tracking issue: https://github.com/zed-industries/zed/issues/11043
         &self.name == "GitHub"
+    }
+
+    fn forge_kind(&self) -> Option<ForgeKind> {
+        Some(ForgeKind::Github)
     }
 
     fn format_line_number(&self, line: u32) -> String {

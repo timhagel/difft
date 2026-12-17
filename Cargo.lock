@@ -5092,6 +5092,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "git_forge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "futures 0.3.34",
+ "git",
+ "http_client",
+ "log",
+ "parking_lot",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
+ "time",
+ "url",
+ "urlencoding",
+ "util",
+ "which",
+]
+
+[[package]]
 name = "git_hosting_providers"
 version = "0.1.0"
 dependencies = [
@@ -5134,6 +5155,7 @@ dependencies = [
  "fuzzy",
  "fuzzy_nucleo",
  "git",
+ "git_forge",
  "git_ui_core",
  "gpui",
  "indoc",
@@ -5144,6 +5166,7 @@ dependencies = [
  "menu",
  "multi_buffer",
  "notifications",
+ "paths",
  "picker",
  "pretty_assertions",
  "project",

@@ -2,7 +2,7 @@
 
 **Send Review** (`Cmd-Enter`) sends your comments to an agent. **Copy Review** copies them as Markdown.
 
-To comment on a whole file, hover its header and click **Comment on File**. These comments are sent as `### path (whole file)` in Markdown, and without `start_line` or `end_line` in JSON.
+To comment on a whole file, hover its header and click **Comment on File**. These comments are sent as `### path (whole file)` in Markdown, and without the line fields (`start_line`, `end_line`, `start_side`, `side`) in JSON.
 
 ## Send to a program
 

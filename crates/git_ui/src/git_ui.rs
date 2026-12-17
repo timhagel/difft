@@ -56,7 +56,10 @@ mod git_runtime_diagnostics;
 mod git_timestamp;
 pub mod multi_diff_view;
 pub mod picker_prompt;
+mod pr_review_agent;
 pub mod project_diff;
+pub mod pull_request_view;
+pub mod pull_requests_panel;
 pub(crate) mod remote_output;
 pub mod repository_selector;
 mod review_export;
@@ -151,6 +154,7 @@ pub fn init(cx: &mut App) {
         git_panel::register(workspace);
         repository_selector::register(workspace);
         git_picker::register(workspace);
+        pull_requests_panel::register(workspace);
 
         workspace.register_action(
             |workspace, action: &zed_actions::CreateWorktree, window, cx| {

@@ -7449,6 +7449,29 @@ impl Repository {
         })
     }
 
+    /// Loads the changes `head` makes since its merge base with `base`.
+    pub fn load_merge_base_diff(
+        &self,
+        base: String,
+        head: String,
+        cx: &App,
+    ) -> Task<Result<CommitDiff>> {
+        let repository_state = self.repository_state.clone();
+        let object_read_limiter = self.object_read_limiter.clone();
+        cx.spawn(async move |cx| {
+            let _permit = object_read_limiter.acquire_arc().await;
+            match repository_state.await.map_err(|err| anyhow::anyhow!(err))? {
+                RepositoryState::Local(LocalRepositoryState { backend, .. }) => backend
+                    .load_merge_base_diff(base, head, cx.clone())
+                    .await
+                    .map(decode_commit_diff),
+                RepositoryState::Remote(_) => {
+                    anyhow::bail!("Pull requests can only be opened in local projects")
+                }
+            }
+        })
+    }
+
     pub fn file_history_changed_files(
         &mut self,
         paths: Vec<RepoPath>,
