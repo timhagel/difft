@@ -1,6 +1,7 @@
 use crate::{
     Anchor, AnchorRangeExt, DisplayPoint, DisplayRow, Editor, EditorSettings, EditorSnapshot,
-    GlobalDiagnosticRenderer, HighlightKey, Hover,
+    GlobalDiagnosticRenderer, HighlightKey, Hover, diagnostic_review_button,
+    diagnostic_review_comment,
     display_map::{ToDisplayPoint, is_invisible},
     editor_settings::EditorSettingsScrollbarProxy,
     hover_links::{InlayHighlight, RangeInEditor},
@@ -1323,6 +1324,7 @@ impl HoverState {
         snapshot: &EditorSnapshot,
         visible_rows: Range<DisplayRow>,
         max_size: Size<Pixels>,
+        show_review_button: bool,
         text_layout_details: &TextLayoutDetails,
         window: &mut Window,
         cx: &mut Context<Editor>,
@@ -1384,7 +1386,7 @@ impl HoverState {
         let mut elements = Vec::new();
 
         if let Some(diagnostic_popover) = self.diagnostic_popover.as_ref() {
-            elements.push(diagnostic_popover.render(max_size, window, cx));
+            elements.push(diagnostic_popover.render(max_size, show_review_button, window, cx));
         }
         for info_popover in &mut self.info_popovers {
             elements.push(info_popover.render(max_size, window, cx));
@@ -1708,12 +1710,21 @@ impl DiagnosticPopover {
     pub fn render(
         &self,
         max_size: Size<Pixels>,
+        show_review_button: bool,
         window: &mut Window,
         cx: &mut Context<Editor>,
     ) -> AnyElement {
         let keyboard_grace = Rc::clone(&self.keyboard_grace);
         let this = cx.entity().downgrade();
         let bounds_cell = self.last_bounds.clone();
+        let review_button = show_review_button.then(|| {
+            diagnostic_review_button(
+                "add-diagnostic-to-review",
+                this.clone(),
+                self.local_diagnostic.range.clone(),
+                diagnostic_review_comment(&self.local_diagnostic.diagnostic),
+            )
+        });
         div()
             .id("diagnostic")
             .occlude()
@@ -1761,7 +1772,13 @@ impl DiagnosticPopover {
                     .relative()
                     .py_1()
                     .pl_2()
-                    .pr_8()
+                    .map(|this| {
+                        if review_button.is_some() {
+                            this.pr_16()
+                        } else {
+                            this.pr_8()
+                        }
+                    })
                     .bg(self.background_color)
                     .border_1()
                     .border_color(self.border_color)
@@ -1796,15 +1813,23 @@ impl DiagnosticPopover {
                                 ),
                             ),
                     )
-                    .child(div().absolute().top_1().right_1().child({
-                        let message = self
-                            .local_diagnostic
-                            .diagnostic
-                            .message
-                            .as_shared_string()
-                            .clone();
-                        CopyButton::new("copy-diagnostic", message).tooltip_label("Copy Diagnostic")
-                    }))
+                    .child(
+                        h_flex()
+                            .absolute()
+                            .top_1()
+                            .right_1()
+                            .children(review_button)
+                            .child({
+                                let message = self
+                                    .local_diagnostic
+                                    .diagnostic
+                                    .message
+                                    .as_shared_string()
+                                    .clone();
+                                CopyButton::new("copy-diagnostic", message)
+                                    .tooltip_label("Copy Diagnostic")
+                            }),
+                    )
                     .custom_scrollbars(
                         Scrollbars::for_settings::<EditorSettingsScrollbarProxy>()
                             .tracked_scroll_handle(&self.scroll_handle),

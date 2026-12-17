@@ -1,7 +1,7 @@
 use std::{ops::Range, sync::Arc};
 
 use editor::{
-    Anchor, Editor, EditorSnapshot, ToOffset,
+    Anchor, Editor, EditorSnapshot, ToOffset, diagnostic_review_button, diagnostic_review_comment,
     display_map::{BlockContext, BlockPlacement, BlockProperties, BlockStyle},
     hover_popover::diagnostics_markdown_style,
 };
@@ -57,6 +57,8 @@ impl DiagnosticRenderer {
                     severity: primary.diagnostic.severity,
                     diagnostics_editor: diagnostics_editor.clone(),
                     copy_message: primary.diagnostic.message.as_shared_string().clone(),
+                    review_comment: diagnostic_review_comment(primary.diagnostic),
+                    review_range: None,
                     markdown: cx.new(|cx| {
                         Markdown::new(markdown.into(), language_registry.clone(), None, cx)
                     }),
@@ -72,6 +74,8 @@ impl DiagnosticRenderer {
                     severity: entry.diagnostic.severity,
                     diagnostics_editor: diagnostics_editor.clone(),
                     copy_message: entry.diagnostic.message.as_shared_string().clone(),
+                    review_comment: diagnostic_review_comment(entry.diagnostic),
+                    review_range: None,
                     markdown: cx.new(|cx| {
                         Markdown::new(markdown.into(), language_registry.clone(), None, cx)
                     }),
@@ -147,8 +151,13 @@ impl editor::DiagnosticRenderer for DiagnosticRenderer {
 
         blocks
             .into_iter()
-            .map(|block| {
+            .map(|mut block| {
                 let editor = editor.clone();
+                let buffer_snapshot = snapshot.buffer_snapshot();
+                block.review_range = Some(
+                    buffer_snapshot.anchor_before(block.initial_range.start)
+                        ..buffer_snapshot.anchor_after(block.initial_range.end),
+                );
                 BlockProperties {
                     placement: BlockPlacement::Near(
                         snapshot
@@ -202,6 +211,10 @@ pub(crate) struct DiagnosticBlock {
     pub(crate) markdown: Entity<Markdown>,
     pub(crate) diagnostics_editor: Option<Arc<dyn DiagnosticsToolbarEditor>>,
     pub(crate) copy_message: SharedString,
+    pub(crate) review_comment: SharedString,
+    /// Where a review comment for this diagnostic goes, or `None` in views that
+    /// don't take review comments.
+    pub(crate) review_range: Option<Range<Anchor>>,
 }
 
 impl DiagnosticBlock {
@@ -225,13 +238,29 @@ impl DiagnosticBlock {
         let line_height = editor_line_height;
         let diagnostics_editor = self.diagnostics_editor.clone();
 
-        let copy_button_id = format!(
-            "copy-diagnostic-{}-{}-{}-{}",
+        let range_id = format!(
+            "{}-{}-{}-{}",
             self.initial_range.start.row,
             self.initial_range.start.column,
             self.initial_range.end.row,
             self.initial_range.end.column
         );
+        let review_button = self
+            .review_range
+            .clone()
+            .filter(|_| {
+                editor
+                    .upgrade()
+                    .is_some_and(|editor| editor.read(cx).show_diff_review_button())
+            })
+            .map(|range| {
+                diagnostic_review_button(
+                    format!("add-diagnostic-to-review-{range_id}"),
+                    editor.clone(),
+                    range,
+                    self.review_comment.clone(),
+                )
+            });
 
         h_flex()
             .max_w(max_width)
@@ -265,9 +294,13 @@ impl DiagnosticBlock {
                     }),
                 ),
             )
+            .children(review_button)
             .child(
-                CopyButton::new(copy_button_id, self.copy_message.clone())
-                    .tooltip_label("Copy Diagnostic"),
+                CopyButton::new(
+                    format!("copy-diagnostic-{range_id}"),
+                    self.copy_message.clone(),
+                )
+                .tooltip_label("Copy Diagnostic"),
             )
             .into_any_element()
     }

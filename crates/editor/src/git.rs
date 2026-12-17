@@ -970,6 +970,51 @@ impl Editor {
         id
     }
 
+    /// Stores a diagnostic as a review comment on the lines it covers.
+    pub fn add_diagnostic_review_comment(
+        &mut self,
+        range: Range<Anchor>,
+        comment: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        hide_hover(self, cx);
+
+        let snapshot = self.snapshot(window, cx);
+        let buffer_snapshot = snapshot.buffer_snapshot();
+        let point_range = range.to_point(buffer_snapshot);
+        let line_start = Point::new(point_range.start.row, 0);
+        // Must match the key `show_diff_review_overlay` computes for this row, so
+        // that the overlay lists the new comment.
+        let hunk_key = DiffHunkKey {
+            file_path: buffer_snapshot
+                .file_at(line_start)
+                .map(|file| file.path().clone())
+                .unwrap_or_else(|| Arc::from(util::rel_path::RelPath::empty())),
+            hunk_start_anchor: buffer_snapshot.anchor_before(line_start),
+            is_whole_file: false,
+        };
+
+        let already_added = self
+            .comments_for_hunk(&hunk_key, buffer_snapshot)
+            .iter()
+            .any(|existing| {
+                existing.comment == comment.as_ref()
+                    && existing.range.to_point(buffer_snapshot) == point_range
+            });
+        if !already_added {
+            self.add_review_comment(hunk_key.clone(), comment.to_string(), range, cx);
+        }
+
+        // The overlay goes below the first line, since a diagnostic can span more
+        // lines than fit on screen.
+        let display_row = snapshot
+            .point_to_display_point(line_start, Bias::Left)
+            .row();
+        self.show_diff_review_overlay(display_row..display_row, window, cx);
+        self.refresh_diff_review_overlay_height(&hunk_key, window, cx);
+    }
+
     pub(super) fn blame_hover(
         &mut self,
         _: &BlameHover,
@@ -1201,7 +1246,7 @@ impl Editor {
         self.toggle_diff_hunks_in_ranges(ranges, cx);
     }
 
-    pub(super) fn show_diff_review_button(&self) -> bool {
+    pub fn show_diff_review_button(&self) -> bool {
         self.show_diff_review_button
     }
 

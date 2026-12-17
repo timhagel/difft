@@ -47994,6 +47994,51 @@ fn test_diff_review_overlay_show_and_dismiss(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn test_add_diagnostic_review_comment(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+
+    let editor = cx.add_window(|window, cx| {
+        let buffer = MultiBuffer::build_simple("one\ntwo three\nfour\nfive\n", cx);
+        Editor::new(EditorMode::full(), buffer, None, window, cx)
+    });
+
+    editor
+        .update(cx, |editor, window, cx| {
+            let diagnostic = language::Diagnostic {
+                message: language::DiagnosticMessage::plain("mismatched types"),
+                source: Some("rustc".to_string()),
+                code: Some(lsp::NumberOrString::String("E0308".to_string())),
+                ..Default::default()
+            };
+            let comment = diagnostic_review_comment(&diagnostic);
+            let snapshot = editor.buffer().read(cx).snapshot(cx);
+            let range =
+                snapshot.anchor_before(Point::new(1, 4))..snapshot.anchor_after(Point::new(2, 2));
+
+            // Clicking twice must not send the same diagnostic twice.
+            editor.add_diagnostic_review_comment(range.clone(), comment.clone(), window, cx);
+            editor.add_diagnostic_review_comment(range, comment, window, cx);
+
+            let exports = editor.review_comments_for_export(cx);
+            assert_eq!(exports.len(), 1);
+            assert_eq!(exports[0].comment, "mismatched types (rustc E0308)");
+            assert_eq!(
+                exports[0].lines,
+                Some(ReviewCommentLines {
+                    start_line: 2,
+                    end_line: 3
+                })
+            );
+            assert_eq!(exports[0].code_excerpt, "two three\nfour");
+
+            assert_eq!(editor.diff_review_overlays.len(), 1);
+            let hunk_key = &editor.diff_review_overlays[0].hunk_key;
+            assert_eq!(editor.hunk_comment_count(hunk_key, &snapshot), 1);
+        })
+        .unwrap();
+}
+
+#[gpui::test]
 fn test_diff_review_overlay_dismiss_via_cancel(cx: &mut TestAppContext) {
     init_test(cx, |_| {});
 
