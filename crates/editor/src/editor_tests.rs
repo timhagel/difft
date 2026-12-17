@@ -52071,24 +52071,27 @@ async fn test_comment_on_whole_file(cx: &mut TestAppContext) {
             .read(cx)
             .remote_id();
         editor.show_file_review_overlay(buffer_id, window, cx);
-        let prompt_editor = editor.diff_review_prompt_editor().unwrap().clone();
-        assert!(prompt_editor.focus_handle(cx).is_focused(window));
-        prompt_editor.update(cx, |prompt_editor, cx| {
-            prompt_editor.set_text("Split this file", window, cx)
+        let file_prompt = editor.diff_review_prompt_editor().unwrap().clone();
+        assert!(file_prompt.focus_handle(cx).is_focused(window));
+        file_prompt.update(cx, |prompt, cx| {
+            prompt.set_text("Split this file", window, cx)
         });
-        editor.submit_diff_review_comment(window, cx);
 
-        // A comment on the first line is separate from one on the file.
         let snapshot = editor.display_snapshot(cx);
         let first_line = snapshot
             .point_to_display_point(Point::zero(), Bias::Right)
             .row();
         editor.show_diff_review_overlay(first_line..first_line, window, cx);
         assert_eq!(editor.diff_review_overlays.len(), 2);
-        let prompt_editor = editor.diff_review_prompt_editor().unwrap().clone();
-        prompt_editor.update(cx, |prompt_editor, cx| {
-            prompt_editor.set_text("On the first line", window, cx)
+        let line_prompt = editor.diff_review_prompt_editor().unwrap().clone();
+        line_prompt.update(cx, |prompt, cx| {
+            prompt.set_text("On the first line", window, cx)
         });
+
+        editor.show_file_review_overlay(buffer_id, window, cx);
+        assert!(file_prompt.focus_handle(cx).is_focused(window));
+        editor.submit_diff_review_comment(window, cx);
+        window.focus(&line_prompt.focus_handle(cx), cx);
         editor.submit_diff_review_comment(window, cx);
         let exports = editor.review_comments_for_export(cx);
         assert_eq!(exports.len(), 2);

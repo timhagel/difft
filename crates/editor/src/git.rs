@@ -702,8 +702,7 @@ impl Editor {
             return Some(existing_overlay.block_id);
         }
 
-        // Dismiss overlays that have no comments for their hunks
-        self.dismiss_overlays_without_comments(cx);
+        self.dismiss_empty_review_overlays(cx);
 
         // Get the current user's avatar URI from the project's user_store
         let user_avatar_uri = self.project.as_ref().and_then(|project| {
@@ -2584,68 +2583,31 @@ impl Editor {
         }
     }
 
-    /// Dismisses overlays that have no comments stored for their hunks.
-    /// Keeps overlays that have at least one comment.
-    fn dismiss_overlays_without_comments(&mut self, cx: &mut Context<Self>) {
+    fn dismiss_empty_review_overlays(&mut self, cx: &mut Context<Self>) {
         let snapshot = self.buffer.read(cx).snapshot(cx);
-
-        // First, compute which overlays have comments (to avoid borrow issues with retain)
-        let overlays_with_comments: Vec<bool> = self
+        let empty_blocks: HashSet<_> = self
             .diff_review_overlays
             .iter()
-            .map(|overlay| self.hunk_comment_count(&overlay.hunk_key, &snapshot) > 0)
+            .filter(|overlay| {
+                self.hunk_comment_count(&overlay.hunk_key, &snapshot) == 0
+                    && overlay.prompt_editor.read(cx).text(cx).trim().is_empty()
+            })
+            .map(|overlay| overlay.block_id)
             .collect();
-
-        // Now collect block IDs to remove and retain overlays
-        let mut block_ids_to_remove = HashSet::default();
-        let mut index = 0;
-        self.diff_review_overlays.retain(|overlay| {
-            let has_comments = overlays_with_comments[index];
-            index += 1;
-            if !has_comments {
-                block_ids_to_remove.insert(overlay.block_id);
-            }
-            has_comments
-        });
-
-        if !block_ids_to_remove.is_empty() {
-            self.remove_blocks(block_ids_to_remove, None, cx);
+        if !empty_blocks.is_empty() {
+            self.diff_review_overlays
+                .retain(|overlay| !empty_blocks.contains(&overlay.block_id));
+            self.remove_blocks(empty_blocks, None, cx);
         }
     }
 
-    /// Dismisses overlays that have no remaining comments and no unsent draft text,
-    /// and resizes any remaining overlays to match their updated comment counts.
     fn sync_diff_review_overlays(&mut self, cx: &mut Context<Self>) {
-        let snapshot = self.buffer.read(cx).snapshot(cx);
-
-        let keep_overlay: Vec<bool> = self
+        self.dismiss_empty_review_overlays(cx);
+        let kept_hunk_keys = self
             .diff_review_overlays
             .iter()
-            .map(|overlay| {
-                let has_comments = self.hunk_comment_count(&overlay.hunk_key, &snapshot) > 0;
-                let has_draft = !overlay.prompt_editor.read(cx).text(cx).trim().is_empty();
-                has_comments || has_draft
-            })
-            .collect();
-
-        let mut block_ids_to_remove = HashSet::default();
-        let mut kept_hunk_keys = Vec::new();
-        let mut index = 0;
-        self.diff_review_overlays.retain(|overlay| {
-            let keep = keep_overlay[index];
-            index += 1;
-            if keep {
-                kept_hunk_keys.push(overlay.hunk_key.clone());
-            } else {
-                block_ids_to_remove.insert(overlay.block_id);
-            }
-            keep
-        });
-
-        if !block_ids_to_remove.is_empty() {
-            self.remove_blocks(block_ids_to_remove, None, cx);
-        }
-
+            .map(|overlay| overlay.hunk_key.clone())
+            .collect::<Vec<_>>();
         for hunk_key in kept_hunk_keys {
             self.refresh_diff_review_overlay_height_without_window(&hunk_key, cx);
         }
