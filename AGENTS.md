@@ -150,22 +150,26 @@ Other entities can then register a callback to handle these events by doing `cx.
 
 When an agent opens or updates a pull request, it must:
 
-- Use a clear, correctly capitalized, imperative PR title (for example, `Fix crash in project panel`).
+- Use a clear, correctly capitalized, imperative PR title (for example, `Fix crash in branch diff`).
 - Avoid conventional commit prefixes in PR titles (`fix:`, `feat:`, `docs:`, etc.).
 - Avoid trailing punctuation in PR titles.
 - Optionally prefix the title with a crate name when one crate is the clear scope (for example, `git_ui: Add history view`).
-- Include a `Release Notes:` section as the final section in the PR body.
-- Use one bullet under `Release Notes:`:
-  - `- Added ...`, `- Fixed ...`, or `- Improved ...` for user-facing changes, or
-  - `- N/A` for docs-only and other non-user-facing changes.
-- Changes to `gpui` (including its benchmark and test harnesses) must have a bullet prefixed with `[GPUI]` describing the improvement even when nothing is user-facing in Zed itself, since GPUI is consumed as a library (CI enforces this), for example `- [GPUI] Improved benchmarks to report retired CPU instructions alongside wall time on Linux`.
-- Format release notes exactly with a blank line after the heading, for example:
+- Follow `.github/pull_request_template.md` (`Problem`, `Change`, `Verification`, `Checklist`) and end with the model and harness that did the work.
 
-```
-Release Notes:
+## Pull request artifacts
 
-- N/A
+Publish long-form verification evidence (visual comparisons, test reports, benchmarks, or walkthroughs) to the PR's **Artifacts** tab rather than posting long comments:
+
+```sh
+gh pr-artifact publish <pr-url> \
+  --name <artifact-name> \
+  --body-file <report.md> \
+  [--attach <image-or-video>]
 ```
+
+- Install the CLI extension once with `gh extension install github/gh-pr-artifact` (or use `PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{name}` with `X-GitHub-Api-Version: 2026-03-10`).
+- Use descriptive kebab-case artifact names (never all-digits, which the API rejects with 422). Re-publishing with the same name updates the artifact for the current head commit.
+- Reserve `diff-summary` for the `PR Artifacts` GitHub Actions workflow.
 
 # Crash Investigation
 

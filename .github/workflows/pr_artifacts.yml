@@ -1,0 +1,162 @@
+name: PR Artifacts
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-artifacts-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  publish-diff-summary:
+    # Fork PRs receive a read-only GITHUB_TOKEN on pull_request events.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish diff summary artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          files_json=$(mktemp)
+          payload_json=$(mktemp)
+          trap 'rm -f "$files_json" "$payload_json"' EXIT
+
+          gh api --paginate --slurp \
+            "/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" \
+            > "$files_json"
+
+          python3 - "$files_json" "$payload_json" "$HEAD_SHA" <<'PY'
+          import json
+          import pathlib
+          import sys
+          from collections import defaultdict
+
+          files_path, payload_path, head_sha = sys.argv[1:4]
+          with open(files_path, encoding="utf-8") as handle:
+              pages = json.load(handle)
+
+          files = [entry for page in pages for entry in page]
+
+          TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "e2e"}
+          CRATE_PACKAGE_NAMES = {
+              "zed": "difft",
+              "extension_api": "zed_extension_api",
+          }
+
+          def is_test_file(path_str: str) -> bool:
+              path = pathlib.PurePosixPath(path_str)
+              if any(part in TEST_DIRS for part in path.parts[:-1]):
+                  return True
+              name = path.name
+              stem = path.stem
+              return (
+                  name == "conftest.py"
+                  or name.startswith("test_")
+                  or stem.endswith("_test")
+                  or stem.endswith("_tests")
+                  or ".test." in name
+                  or ".spec." in name
+              )
+
+          def area_for_path(path_str: str) -> tuple[str, str | None]:
+              parts = pathlib.PurePosixPath(path_str).parts
+              if len(parts) >= 2 and parts[0] == "crates":
+                  crate_dir = parts[1]
+                  return f"`crates/{crate_dir}`", CRATE_PACKAGE_NAMES.get(crate_dir, crate_dir)
+              if len(parts) >= 2 and parts[0] == "docs" and parts[1] == "difft":
+                  return "`docs/difft`", None
+              if len(parts) >= 2:
+                  return f"`{parts[0]}`", None
+              return "root", None
+
+          total_additions = sum(entry.get("additions", 0) for entry in files)
+          total_deletions = sum(entry.get("deletions", 0) for entry in files)
+
+          areas = defaultdict(lambda: {"files": 0, "additions": 0, "deletions": 0})
+          touched_crates = set()
+          test_files = []
+
+          for entry in files:
+              filename = entry["filename"]
+              additions = entry.get("additions", 0)
+              deletions = entry.get("deletions", 0)
+              area, crate = area_for_path(filename)
+              areas[area]["files"] += 1
+              areas[area]["additions"] += additions
+              areas[area]["deletions"] += deletions
+              if crate:
+                  touched_crates.add(crate)
+              if is_test_file(filename):
+                  test_files.append((filename, additions, deletions))
+
+          lines = [
+              "# Diff Summary",
+              "",
+              f"- **Commit:** `{head_sha[:10]}`",
+              f"- **Files:** {len(files)} ({len(test_files)} test)",
+              f"- **Changes:** `+{total_additions}` / `-{total_deletions}`",
+              "",
+          ]
+
+          if areas:
+              lines.extend([
+                  "## Touched Areas",
+                  "",
+                  "| Area | Files | Changes |",
+                  "| --- | ---: | ---: |",
+              ])
+              sorted_areas = sorted(
+                  areas.items(),
+                  key=lambda item: (-(item[1]["additions"] + item[1]["deletions"]), item[0]),
+              )
+              for area, stats in sorted_areas:
+                  lines.append(
+                      f"| {area} | {stats['files']} | `+{stats['additions']}` / `-{stats['deletions']}` |"
+                  )
+              lines.append("")
+
+          if test_files:
+              lines.append("## Test Files")
+              lines.append("")
+              for filename, additions, deletions in sorted(test_files):
+                  lines.append(f"- `{filename}` (`+{additions}` / `-{deletions}`)")
+              lines.append("")
+
+          if touched_crates:
+              crate_flags = " ".join(f"-p {crate}" for crate in sorted(touched_crates))
+              lines.extend([
+                  "## Suggested Local Checks",
+                  "",
+                  "```sh",
+                  f"cargo test {crate_flags}",
+                  f"./script/clippy {crate_flags}",
+                  "cargo fmt --check",
+                  "```",
+                  "",
+              ])
+
+          payload = {
+              "body": "\n".join(lines).rstrip() + "\n",
+              "commit_oid": head_sha,
+          }
+          with open(payload_path, "w", encoding="utf-8") as handle:
+              json.dump(payload, handle)
+          PY
+
+          curl --fail-with-body -sS \
+            -X PUT \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2026-03-10" \
+            -H "Content-Type: application/json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/artifacts/diff-summary" \
+            --data-binary "@${payload_json}" > /dev/null
