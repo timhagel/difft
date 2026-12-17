@@ -4531,6 +4531,7 @@ impl EditorElement {
                 snapshot,
                 visible_display_row_range.clone(),
                 max_size,
+                editor.show_diff_review_button(),
                 &editor.text_layout_details(window, cx),
                 window,
                 cx,

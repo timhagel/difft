@@ -10,6 +10,8 @@ The diff loads the first time you open the tab.
 
 Hover a line and click **+** in the gutter. Drag to comment on several lines.
 
+To comment with an error or warning from a language server, hover it and click **+** next to the message.
+
 Comments stay until a send succeeds. See [Sending reviews](./sending-reviews.md).
 
 ## Test files

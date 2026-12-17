@@ -43,6 +43,42 @@ impl GlobalDiagnosticRenderer {
 
 impl gpui::Global for GlobalDiagnosticRenderer {}
 
+pub fn diagnostic_review_comment(diagnostic: &language::Diagnostic) -> SharedString {
+    let message = diagnostic.message.as_shared_string();
+    let code = diagnostic.code.as_ref().map(|code| code.to_string());
+    let origin = diagnostic.source.iter().chain(code.iter()).join(" ");
+    if origin.is_empty() {
+        message.clone()
+    } else {
+        format!("{message} ({origin})").into()
+    }
+}
+
+pub fn diagnostic_review_button(
+    id: impl Into<ElementId>,
+    editor: WeakEntity<Editor>,
+    range: Range<Anchor>,
+    comment: SharedString,
+) -> IconButton {
+    IconButton::new(id, IconName::Plus)
+        .icon_color(Color::Muted)
+        .icon_size(IconSize::Small)
+        .tooltip(Tooltip::text("Add to Review"))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            editor
+                .update(cx, |editor, cx| {
+                    editor.add_diagnostic_review_comment(
+                        range.clone(),
+                        comment.clone(),
+                        window,
+                        cx,
+                    );
+                })
+                .log_err();
+        })
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct InlineDiagnostic {
     pub(super) message: SharedString,

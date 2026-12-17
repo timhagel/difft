@@ -86,7 +86,10 @@ pub use completions::CompletionProvider;
 pub(crate) use completions::snippet_candidate_suffixes;
 pub(crate) use completions::split_words;
 use diagnostics::{ActiveDiagnostic, GlobalDiagnosticRenderer, InlineDiagnostic};
-pub use diagnostics::{DiagnosticRenderer, set_diagnostic_renderer};
+pub use diagnostics::{
+    DiagnosticRenderer, diagnostic_review_button, diagnostic_review_comment,
+    set_diagnostic_renderer,
+};
 pub use display_map::{
     ChunkRenderer, ChunkRendererContext, DisplayPoint, FoldPlaceholder, HighlightKey,
     NavigationOverlayKey, SemanticTokenHighlight,
