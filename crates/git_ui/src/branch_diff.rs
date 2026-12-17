@@ -1595,4 +1595,144 @@ mod tests {
         });
         assert_eq!(first_label, second_label);
     }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    async fn test_send_review_with_whole_file_comment(cx: &mut TestAppContext) {
+        init_test(cx);
+        cx.executor().allow_parking();
+
+        // The command runs in the worktree, so its path has to exist on disk.
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let sent_review = root.join("sent-review");
+        let set_command = |script: &str, format, cx: &mut gpui::VisualTestContext| {
+            let args = vec!["-c".to_string(), script.to_string()];
+            cx.update(|_, cx| {
+                cx.update_global::<SettingsStore, _>(|store, cx| {
+                    store.update_user_settings(cx, |settings| {
+                        settings.review_export = Some(settings::ReviewExportSettingsContent {
+                            target: Some(settings::ReviewExportTargetKind::Command),
+                            command: Some(settings::ReviewExportCommandContent {
+                                program: Some("sh".into()),
+                                args: Some(args),
+                                format: Some(format),
+                            }),
+                        });
+                    });
+                });
+            });
+        };
+
+        // The change is far enough down that the file's first line isn't shown.
+        let base = (1..=30)
+            .map(|line| format!("line {line}\n"))
+            .collect::<String>();
+        let changed = base.replace("line 20\n", "changed\n");
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(&root, json!({ ".git": {}, "a.txt": changed }))
+            .await;
+        let git_directory = root.join(".git");
+        fs.set_head_for_repo(&git_directory, &[("a.txt", base.clone())], "sha");
+        fs.set_merge_base_content_for_repo(&git_directory, &[("a.txt", base)]);
+
+        let project = Project::test(fs.clone(), [root.as_path()], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = multi_workspace.read_with(cx, |mw, _| mw.workspace().clone());
+        let branch_diff = cx
+            .update(|window, cx| {
+                BranchDiff::new_with_default_branch(project.clone(), workspace.clone(), window, cx)
+            })
+            .await
+            .unwrap();
+        cx.run_until_parked();
+
+        let diff = branch_diff.read_with(cx, |branch_diff, _| branch_diff.diff.clone());
+        let buffer = project
+            .update(cx, |project, cx| {
+                project.open_local_buffer(root.join("a.txt"), cx)
+            })
+            .await
+            .unwrap();
+        let buffer_id = buffer.read_with(cx, |buffer, _| buffer.remote_id());
+        let add_comments = |cx: &mut gpui::VisualTestContext| {
+            let editor = diff.read_with(cx, |diff, cx| diff.editor().read(cx).rhs_editor().clone());
+            editor.update_in(cx, |editor, window, cx| {
+                editor.show_file_review_overlay(buffer_id, window, cx);
+                let prompt_editor = editor.diff_review_prompt_editor().unwrap().clone();
+                prompt_editor.update(cx, |prompt_editor, cx| {
+                    prompt_editor.set_text("Split this file", window, cx)
+                });
+                editor.submit_diff_review_comment(window, cx);
+
+                let snapshot = editor.display_snapshot(cx);
+                let row = (0..=snapshot.max_point().row().0)
+                    .map(editor::display_map::DisplayRow)
+                    .find(|row| snapshot.line(*row) == "changed")
+                    .unwrap();
+                editor.show_diff_review_overlay(row..row, window, cx);
+                let prompt_editor = editor.diff_review_prompt_editor().unwrap().clone();
+                prompt_editor.update(cx, |prompt_editor, cx| {
+                    prompt_editor.set_text("Rename this", window, cx)
+                });
+                editor.submit_diff_review_comment(window, cx);
+            });
+            cx.run_until_parked();
+        };
+        let count = |cx: &gpui::VisualTestContext| {
+            diff.read_with(cx, |diff, _| diff.total_review_comment_count())
+        };
+
+        add_comments(cx);
+        assert_eq!(count(cx), 2);
+        buffer.update(cx, |buffer, cx| {
+            let end = buffer.len();
+            buffer.edit([(end..end, "line 31\n")], None, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(count(cx), 2);
+
+        let controller = cx.new(|_| ReviewExportController::new(workspace.downgrade()));
+        controller.update(cx, |controller, cx| {
+            controller.set_diff(Some(diff.clone()), true, cx)
+        });
+        let send = async |cx: &mut gpui::VisualTestContext| {
+            controller.update(cx, |controller, cx| controller.send(cx));
+            assert!(controller.read_with(cx, |controller, _| controller.is_sending()));
+            while controller.read_with(cx, |controller, _| controller.is_sending()) {
+                cx.background_executor
+                    .timer(std::time::Duration::from_millis(10))
+                    .await;
+            }
+        };
+
+        set_command("exit 1", settings::ReviewExportFormat::Markdown, cx);
+        send(cx).await;
+        assert_eq!(count(cx), 2);
+
+        let script = format!("cat > '{}'", sent_review.display());
+        set_command(&script, settings::ReviewExportFormat::Markdown, cx);
+        send(cx).await;
+        assert_eq!(count(cx), 0);
+        assert_eq!(
+            std::fs::read_to_string(&sent_review).unwrap(),
+            "Review comments from Difft:\n\n### a.txt (whole file)\nSplit this file\n\n\
+             ### a.txt:20\n```\nchanged\n```\nRename this\n"
+        );
+
+        add_comments(cx);
+        set_command(&script, settings::ReviewExportFormat::Json, cx);
+        send(cx).await;
+        assert_eq!(count(cx), 0);
+        let review: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&sent_review).unwrap()).unwrap();
+        let comments = review["comments"].as_array().unwrap();
+        assert_eq!(comments.len(), 2);
+        assert_eq!(comments[0]["file_path"], "a.txt");
+        for field in ["start_line", "end_line"] {
+            assert!(comments[0].get(field).is_none());
+            assert!(comments[1].get(field).is_some());
+        }
+    }
 }

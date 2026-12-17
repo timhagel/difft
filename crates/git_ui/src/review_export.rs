@@ -334,13 +334,15 @@ fn format_review(
 fn review_to_markdown(comments: &[ReviewCommentExport]) -> String {
     let mut markdown = String::from("Review comments from Difft:\n");
     for comment in comments {
-        let location = if comment.start_line == comment.end_line {
-            format!("{}:{}", comment.file_path, comment.start_line)
-        } else {
-            format!(
+        let location = match comment.lines {
+            None => format!("{} (whole file)", comment.file_path),
+            Some(lines) if lines.start_line == lines.end_line => {
+                format!("{}:{}", comment.file_path, lines.start_line)
+            }
+            Some(lines) => format!(
                 "{}:{}-{}",
-                comment.file_path, comment.start_line, comment.end_line
-            )
+                comment.file_path, lines.start_line, lines.end_line
+            ),
         };
         markdown.push_str(&format!("\n### {location}\n"));
         if !comment.code_excerpt.is_empty() {
@@ -641,8 +643,10 @@ mod tests {
         ReviewCommentExport {
             id: 0,
             file_path: path.to_string(),
-            start_line: start,
-            end_line: end,
+            lines: Some(editor::ReviewCommentLines {
+                start_line: start,
+                end_line: end,
+            }),
             comment: text.to_string(),
             code_excerpt: excerpt.to_string(),
         }

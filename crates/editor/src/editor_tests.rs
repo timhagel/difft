@@ -47675,6 +47675,7 @@ fn test_hunk_key(file_path: &str) -> DiffHunkKey {
             Arc::from(util::rel_path::RelPath::from_unix_str(file_path).unwrap())
         },
         hunk_start_anchor: Anchor::Min,
+        is_whole_file: false,
     }
 }
 
@@ -47687,6 +47688,7 @@ fn test_hunk_key_with_anchor(file_path: &str, anchor: Anchor) -> DiffHunkKey {
             Arc::from(util::rel_path::RelPath::from_unix_str(file_path).unwrap())
         },
         hunk_start_anchor: anchor,
+        is_whole_file: false,
     }
 }
 
@@ -47870,7 +47872,8 @@ fn test_review_comment_export_includes_excerpt_and_removes_by_id(cx: &mut TestAp
 
         let exports = editor.review_comments_for_export(cx);
         let sent = exports.iter().find(|export| export.id == sent_id).unwrap();
-        assert_eq!((sent.start_line, sent.end_line), (2, 3));
+        let lines = sent.lines.unwrap();
+        assert_eq!((lines.start_line, lines.end_line), (2, 3));
         assert_eq!(sent.code_excerpt, "two\nthree");
 
         editor.remove_review_comments(&[sent_id, sent_id], cx);
@@ -48144,6 +48147,7 @@ fn test_orphaned_comments_are_cleaned_up(cx: &mut TestAppContext) {
             let key = DiffHunkKey {
                 file_path: Arc::from(util::rel_path::RelPath::empty()),
                 hunk_start_anchor: anchor,
+                is_whole_file: false,
             };
             editor.add_review_comment(key, "Comment on line 2".to_string(), anchor..anchor, cx);
             assert_eq!(editor.total_review_comment_count(), 1);
@@ -48187,6 +48191,7 @@ fn test_orphaned_comments_cleanup_called_on_buffer_edit(cx: &mut TestAppContext)
             let key = DiffHunkKey {
                 file_path: Arc::from(util::rel_path::RelPath::empty()),
                 hunk_start_anchor: anchor,
+                is_whole_file: false,
             };
             editor.add_review_comment(key, "Comment on line 2".to_string(), anchor..anchor, cx);
             assert_eq!(editor.total_review_comment_count(), 1);
@@ -48229,10 +48234,12 @@ fn test_comments_stored_for_multiple_hunks(cx: &mut TestAppContext) {
         let key1 = DiffHunkKey {
             file_path: Arc::from(util::rel_path::RelPath::from_unix_str("file1.rs").unwrap()),
             hunk_start_anchor: anchor,
+            is_whole_file: false,
         };
         let key2 = DiffHunkKey {
             file_path: Arc::from(util::rel_path::RelPath::from_unix_str("file2.rs").unwrap()),
             hunk_start_anchor: anchor,
+            is_whole_file: false,
         };
 
         // Add comments to first hunk
@@ -48301,10 +48308,12 @@ fn test_same_hunk_detected_by_matching_keys(cx: &mut TestAppContext) {
         let key1 = DiffHunkKey {
             file_path: Arc::from(util::rel_path::RelPath::from_unix_str("file.rs").unwrap()),
             hunk_start_anchor: anchor,
+            is_whole_file: false,
         };
         let key2 = DiffHunkKey {
             file_path: Arc::from(util::rel_path::RelPath::from_unix_str("file.rs").unwrap()),
             hunk_start_anchor: anchor,
+            is_whole_file: false,
         };
 
         // Add comment to first key
@@ -48322,6 +48331,7 @@ fn test_same_hunk_detected_by_matching_keys(cx: &mut TestAppContext) {
         let different_file_key = DiffHunkKey {
             file_path: Arc::from(util::rel_path::RelPath::from_unix_str("other.rs").unwrap()),
             hunk_start_anchor: anchor,
+            is_whole_file: false,
         };
 
         // Different file should not find the comment
@@ -48569,6 +48579,7 @@ fn test_calculate_overlay_height(cx: &mut TestAppContext) {
         let key = DiffHunkKey {
             file_path: Arc::from(util::rel_path::RelPath::empty()),
             hunk_start_anchor: anchor,
+            is_whole_file: false,
         };
 
         // No comments: base height of 2
@@ -52034,4 +52045,72 @@ fn document_color_rows(
         .collect::<Vec<_>>();
     rows.sort();
     rows
+}
+
+#[gpui::test]
+async fn test_comment_on_whole_file(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+    let mut cx = EditorTestContext::new(cx).await;
+
+    // The file starts with a deleted line, which must not end up above the
+    // file comment.
+    cx.set_state("ˇbbb\nccc");
+    cx.set_head_text("XXX\nbbb\nccc");
+    cx.run_until_parked();
+    cx.update_editor(|editor, window, cx| {
+        editor.expand_all_diff_hunks(&Default::default(), window, cx);
+    });
+    cx.run_until_parked();
+
+    cx.update_editor(|editor, window, cx| {
+        let buffer_id = editor
+            .buffer()
+            .read(cx)
+            .as_singleton()
+            .unwrap()
+            .read(cx)
+            .remote_id();
+        editor.show_file_review_overlay(buffer_id, window, cx);
+        let file_prompt = editor.diff_review_prompt_editor().unwrap().clone();
+        assert!(file_prompt.focus_handle(cx).is_focused(window));
+        file_prompt.update(cx, |prompt, cx| {
+            prompt.set_text("Split this file", window, cx)
+        });
+
+        let snapshot = editor.display_snapshot(cx);
+        let first_line = snapshot
+            .point_to_display_point(Point::zero(), Bias::Right)
+            .row();
+        editor.show_diff_review_overlay(first_line..first_line, window, cx);
+        assert_eq!(editor.diff_review_overlays.len(), 2);
+        let line_prompt = editor.diff_review_prompt_editor().unwrap().clone();
+        line_prompt.update(cx, |prompt, cx| {
+            prompt.set_text("On the first line", window, cx)
+        });
+
+        editor.show_file_review_overlay(buffer_id, window, cx);
+        assert!(file_prompt.focus_handle(cx).is_focused(window));
+        editor.submit_diff_review_comment(window, cx);
+        window.focus(&line_prompt.focus_handle(cx), cx);
+        editor.submit_diff_review_comment(window, cx);
+        let exports = editor.review_comments_for_export(cx);
+        assert_eq!(exports.len(), 2);
+        assert_eq!(exports[0].lines, None);
+        assert_eq!(
+            exports[0].to_markdown(),
+            "### `file` (whole file)\n\nSplit this file\n"
+        );
+        assert_eq!(exports[1].lines.unwrap().start_line, 1);
+        assert_eq!(exports[1].comment, "On the first line");
+        let snapshot = editor.snapshot(window, cx);
+        let (first_block_row, block) = snapshot
+            .blocks_in_range(DisplayRow(0)..snapshot.max_point().row())
+            .next()
+            .unwrap();
+        assert_eq!(first_block_row, DisplayRow(0));
+        assert_eq!(
+            block.id(),
+            crate::display_map::BlockId::Custom(editor.diff_review_overlays[0].block_id)
+        );
+    });
 }
