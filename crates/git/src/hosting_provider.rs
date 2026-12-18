@@ -53,6 +53,13 @@ impl GitRemote {
     }
 }
 
+/// The API a hosting provider speaks, for features that go beyond building
+/// links, such as listing and reviewing pull requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForgeKind {
+    Github,
+}
+
 pub struct BuildCommitPermalinkParams<'a> {
     pub sha: &'a str,
 }
@@ -104,6 +111,12 @@ pub trait GitHostingProvider {
 
     /// Returns whether this provider supports avatars.
     fn supports_avatars(&self) -> bool;
+
+    /// Returns the API this provider speaks, if Difft can review pull
+    /// requests through it.
+    fn forge_kind(&self) -> Option<ForgeKind> {
+        None
+    }
 
     /// Returns a URL fragment to the given line selection.
     fn line_fragment(&self, selection: &Range<u32>) -> String {

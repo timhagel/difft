@@ -117,7 +117,8 @@ pub use element::{
 pub use git::blame::{BlameRenderer, GitBlame, MAX_RELATIVE_TIMESTAMP};
 pub use git::{
     DefaultDiffHunkRenderer, DiffHunkRenderer, HiddenDiffHunkRenderer,
-    HiddenUnstagedDiffHunkRenderer, ReviewCommentExport, ReviewCommentLines,
+    HiddenUnstagedDiffHunkRenderer, ReviewCommentAuthor, ReviewCommentExport, ReviewCommentLines,
+    ReviewCommentPlacement, ReviewCommentSide, ReviewThread, ReviewThreadMessage,
     render_diff_hunk_controls, set_blame_renderer,
 };
 pub(crate) use git::{DiffHunkKey, StoredReviewComment};
@@ -3594,10 +3595,7 @@ impl Editor {
             self.cancel_diff_review_drag(cx);
             dismissed = true;
         }
-        if !self.diff_review_overlays.is_empty() {
-            self.dismiss_all_diff_review_overlays(cx);
-            dismissed = true;
-        }
+        dismissed |= self.close_diff_review_inputs(cx);
 
         if self.mode.is_full() && self.has_active_diagnostic_group() {
             self.dismiss_diagnostics(cx);

@@ -164,8 +164,96 @@ pub(super) struct DiffHunkKey {
     pub(super) file_path: Arc<util::rel_path::RelPath>,
     /// An anchor at the start of the hunk. This tracks position as the buffer changes.
     pub(super) hunk_start_anchor: Anchor,
-    // A line comment at the start of a file can resolve to the same point.
+    /// Whether the comments are about the whole file. Keeps them apart from
+    /// comments on the file's first line, which resolve to the same point.
     pub(super) is_whole_file: bool,
+}
+
+/// Who wrote a review comment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReviewCommentAuthor {
+    /// The person using the editor.
+    User,
+    /// A review agent. Its comments are drafts the user can edit, delete, or send.
+    Agent { name: SharedString },
+    /// Someone else, on the forge hosting the code. Their comments are read-only.
+    Remote {
+        login: SharedString,
+        avatar_uri: Option<SharedUri>,
+    },
+}
+
+/// Which version of a file a review comment's line numbers refer to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewCommentSide {
+    /// The version before the change.
+    Old,
+    /// The version after the change: added and unchanged lines.
+    New,
+}
+
+/// The lines a review comment is on. The two sides of a diff number their
+/// lines separately.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ReviewCommentLines {
+    /// 1-indexed and inclusive.
+    pub start_line: u32,
+    /// 1-indexed and inclusive. Equals `start_line` for a single line.
+    pub end_line: u32,
+    /// Side of the diff `start_line` refers to.
+    pub start_side: ReviewCommentSide,
+    /// Side of the diff `end_line` refers to.
+    pub side: ReviewCommentSide,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewThreadMessage {
+    pub author: ReviewCommentAuthor,
+    pub body: SharedString,
+}
+
+/// An existing review thread from a forge. A stored comment that carries one
+/// uses its own text as the user's draft reply, which is empty until written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewThread {
+    pub id: SharedString,
+    pub is_resolved: bool,
+    pub is_outdated: bool,
+    pub messages: Vec<ReviewThreadMessage>,
+}
+
+/// A review comment to place on a file, such as an agent's finding or an
+/// existing forge thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewCommentPlacement {
+    pub path: Arc<util::rel_path::RelPath>,
+    /// `None` when the comment is about the whole file.
+    pub lines: Option<ReviewCommentLines>,
+    pub author: ReviewCommentAuthor,
+    pub body: String,
+    pub thread: Option<ReviewThread>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct OldReviewLocation {
+    pub(super) lines: ReviewCommentLines,
+    pub(super) code_excerpt: String,
+}
+
+impl OldReviewLocation {
+    fn label(&self) -> String {
+        let ReviewCommentLines {
+            start_line,
+            end_line,
+            ..
+        } = self.lines;
+        if start_line == end_line {
+            format!("Old line {end_line}")
+        } else {
+            format!("Old lines {start_line}-{end_line}")
+        }
+    }
 }
 
 /// A review comment stored locally until it is exported.
@@ -173,18 +261,20 @@ pub(super) struct DiffHunkKey {
 pub(super) struct StoredReviewComment {
     /// Unique identifier for this comment (for edit/delete operations).
     pub(super) id: usize,
-    /// The comment text entered by the user.
+    /// The comment text. For a thread, the user's draft reply.
     pub(super) comment: String,
     /// Anchors for the code range being reviewed.
     pub(super) range: Range<Anchor>,
+    /// Where a comment on the old version of the file was placed. `range` can't
+    /// always express that: the split diff has no rows for removed lines here,
+    /// so the comment is anchored to the nearest line it does have.
+    pub(super) old_location: Option<OldReviewLocation>,
     /// Whether this comment is currently being edited inline.
     pub(super) is_editing: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct ReviewCommentLines {
-    pub start_line: usize,
-    pub end_line: usize,
+    /// Who wrote `comment`.
+    pub(super) author: ReviewCommentAuthor,
+    pub(super) thread: Option<ReviewThread>,
+    pub(super) is_thread_collapsed: bool,
 }
 
 /// A review comment flattened for export (Markdown / JSON) outside the editor.
@@ -196,13 +286,16 @@ pub struct ReviewCommentExport {
     pub id: usize,
     /// Path of the file relative to the worktree root.
     pub file_path: String,
-    /// Inclusive, one-based line numbers. Omitted for whole-file comments.
+    /// The lines the comment is on, or `None` when it's about the whole file.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub lines: Option<ReviewCommentLines>,
     /// The comment text entered by the reviewer.
     pub comment: String,
     /// The reviewed lines, truncated to `REVIEW_EXCERPT_MAX_LINES`.
     pub code_excerpt: String,
+    /// The forge thread this comment replies to, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_to_thread: Option<SharedString>,
 }
 
 /// Longest excerpt included with an exported review comment, so a comment on a
@@ -239,6 +332,9 @@ pub(super) struct DiffReviewOverlay {
     pub(super) hunk_key: DiffHunkKey,
     /// Whether the comments section is expanded.
     pub(super) comments_expanded: bool,
+    /// Whether the input for a new comment is shown. Overlays added for
+    /// agent or forge comments hide it until the user adds a comment there.
+    pub(super) show_input: bool,
     /// Editors for comments currently being edited inline.
     /// Key: comment ID, Value: Editor entity for inline editing.
     pub(super) inline_edit_editors: HashMap<usize, Entity<Editor>>,
@@ -264,14 +360,111 @@ impl DiffReviewDragState {
 }
 
 impl StoredReviewComment {
-    fn new(id: usize, comment: String, anchor_range: Range<Anchor>) -> Self {
+    fn new(
+        id: usize,
+        comment: String,
+        anchor_range: Range<Anchor>,
+        author: ReviewCommentAuthor,
+        thread: Option<ReviewThread>,
+        old_location: Option<OldReviewLocation>,
+    ) -> Self {
+        let is_thread_collapsed = thread.as_ref().is_some_and(|thread| thread.is_resolved);
         Self {
             id,
             comment,
             range: anchor_range,
+            old_location,
             is_editing: false,
+            author,
+            thread,
+            is_thread_collapsed,
         }
     }
+
+    /// Whether this comment has text waiting to be sent.
+    fn is_pending(&self) -> bool {
+        !self.comment.trim().is_empty()
+    }
+}
+
+/// The path of the file shown at `point`. Deleted rows come from the diff's
+/// base text, which has no file, so this goes through the excerpt's buffer.
+fn review_path_at(
+    snapshot: &MultiBufferSnapshot,
+    point: Point,
+) -> Option<Arc<util::rel_path::RelPath>> {
+    let (buffer, _) = snapshot.excerpt_containing(point..point)?;
+    Some(buffer.file()?.path().clone())
+}
+
+/// Which side of the diff a multibuffer row shows, and its 0-indexed row in
+/// that side's version of the file.
+fn review_side_and_row(snapshot: &MultiBufferSnapshot, point: Point) -> (ReviewCommentSide, u32) {
+    let is_deleted = snapshot
+        .row_infos(MultiBufferRow(point.row))
+        .next()
+        .and_then(|info| info.diff_status)
+        .is_some_and(|status| status.is_deleted());
+    let side = if is_deleted {
+        ReviewCommentSide::Old
+    } else {
+        ReviewCommentSide::New
+    };
+    // Deleted rows resolve into the diff's base text, so this is already the
+    // old file's row for them.
+    let row = snapshot
+        .point_to_buffer_point(point)
+        .map(|(_, point)| point.row)
+        .unwrap_or(point.row);
+    (side, row)
+}
+
+fn review_lines_and_excerpt(
+    range: &Range<Anchor>,
+    snapshot: &MultiBufferSnapshot,
+) -> (ReviewCommentLines, String) {
+    let start_point = range.start.to_point(snapshot);
+    let end_point = range.end.to_point(snapshot);
+    let (start_side, start_row) = review_side_and_row(snapshot, start_point);
+    let (side, end_row) = review_side_and_row(snapshot, end_point);
+    let excerpt_range = Point::new(start_point.row, 0)
+        ..Point::new(
+            end_point.row,
+            snapshot.line_len(MultiBufferRow(end_point.row)),
+        );
+    let code_excerpt = snapshot
+        .text_for_range(excerpt_range)
+        .collect::<String>()
+        .lines()
+        .take(REVIEW_EXCERPT_MAX_LINES)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let lines = ReviewCommentLines {
+        start_line: start_row + 1,
+        end_line: end_row + 1,
+        start_side,
+        side,
+    };
+    (lines, code_excerpt)
+}
+
+/// Where comments on the whole file in `buffer_id` go. The anchor is the
+/// buffer's start rather than the first visible line, so the comments stay
+/// under the header when more of the file is expanded.
+fn file_review_location(
+    snapshot: &MultiBufferSnapshot,
+    buffer_id: BufferId,
+) -> Option<(Range<Anchor>, DiffHunkKey)> {
+    let file_path = snapshot.buffer_for_id(buffer_id)?.file()?.path().clone();
+    let anchor = snapshot.anchor_in_buffer(text::Anchor::min_for_buffer(buffer_id))?;
+    Some((
+        anchor..anchor,
+        DiffHunkKey {
+            file_path,
+            hunk_start_anchor: anchor,
+            is_whole_file: true,
+        },
+    ))
 }
 
 impl Editor {
@@ -631,9 +824,7 @@ impl Editor {
             buffer_snapshot.anchor_after(start_point)..buffer_snapshot.anchor_before(line_end);
 
         // Compute the hunk key for this display row
-        let file_path = buffer_snapshot
-            .file_at(start_point)
-            .map(|file: &Arc<dyn language::File>| file.path().clone())
+        let file_path = review_path_at(&buffer_snapshot, start_point)
             .unwrap_or_else(|| Arc::from(util::rel_path::RelPath::empty()));
         let hunk_start_anchor = buffer_snapshot.anchor_before(start_point);
         let new_hunk_key = DiffHunkKey {
@@ -653,25 +844,29 @@ impl Editor {
     ) {
         self.unfold_buffer(buffer_id, cx);
         let snapshot = self.buffer.read(cx).snapshot(cx);
-        let Some(file) = snapshot
-            .buffer_for_id(buffer_id)
-            .and_then(|buffer| buffer.file())
+        if let Some((anchor_range, hunk_key)) = file_review_location(&snapshot, buffer_id) {
+            self.open_diff_review_input(anchor_range, hunk_key.clone(), window, cx);
+            self.scroll_up_to_file_review_overlay(&hunk_key, window, cx);
+        }
+    }
+
+    /// The button is also on the sticky header, where the file's start, and so
+    /// the input that now has focus, can be above the viewport.
+    fn scroll_up_to_file_review_overlay(
+        &mut self,
+        hunk_key: &DiffHunkKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let snapshot = self.buffer.read(cx).snapshot(cx);
+        let Some(block_id) = self
+            .diff_review_overlays
+            .iter()
+            .find(|overlay| Self::hunk_keys_match(&overlay.hunk_key, hunk_key, &snapshot))
+            .map(|overlay| overlay.block_id)
         else {
             return;
         };
-        let Some(anchor) = snapshot.anchor_in_buffer(text::Anchor::min_for_buffer(buffer_id))
-        else {
-            return;
-        };
-        let key = DiffHunkKey {
-            file_path: file.path().clone(),
-            hunk_start_anchor: anchor,
-            is_whole_file: true,
-        };
-        let Some(block_id) = self.open_diff_review_input(anchor..anchor, key, window, cx) else {
-            return;
-        };
-        // The pinned header can be clicked while the input is above the viewport.
         let Some(block_row) = self.row_for_block(block_id, cx) else {
             return;
         };
@@ -689,20 +884,47 @@ impl Editor {
         new_hunk_key: DiffHunkKey,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<CustomBlockId> {
+    ) {
         let buffer_snapshot = self.buffer.read(cx).snapshot(cx);
 
         // Check if we already have an overlay for this hunk
-        if let Some(existing_overlay) = self.diff_review_overlays.iter().find(|overlay| {
+        if let Some(existing_overlay) = self.diff_review_overlays.iter_mut().find(|overlay| {
             Self::hunk_keys_match(&overlay.hunk_key, &new_hunk_key, &buffer_snapshot)
         }) {
-            // Just focus the existing overlay's prompt editor
+            existing_overlay.show_input = true;
+            existing_overlay.anchor_range = anchor_range;
             let focus_handle = existing_overlay.prompt_editor.focus_handle(cx);
             window.focus(&focus_handle, cx);
-            return Some(existing_overlay.block_id);
+            let hunk_key = existing_overlay.hunk_key.clone();
+            self.refresh_diff_review_overlay_height(&hunk_key, window, cx);
+            cx.notify();
+            return;
         }
 
         self.dismiss_empty_review_overlays(cx);
+
+        if let Some(prompt_editor) =
+            self.insert_diff_review_overlay(anchor_range, new_hunk_key, true, window, cx)
+        {
+            let focus_handle = prompt_editor.focus_handle(cx);
+            window.focus(&focus_handle, cx);
+        }
+
+        cx.notify();
+    }
+
+    /// Adds an overlay block for the comments on `hunk_key`, and returns the
+    /// editor for new comments. The block goes below `anchor_range`, or above
+    /// the file's first row for comments on the whole file.
+    fn insert_diff_review_overlay(
+        &mut self,
+        anchor_range: Range<Anchor>,
+        hunk_key: DiffHunkKey,
+        show_input: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Editor>> {
+        let buffer_snapshot = self.buffer.read(cx).snapshot(cx);
 
         // Get the current user's avatar URI from the project's user_store
         let user_avatar_uri = self.project.as_ref().and_then(|project| {
@@ -713,19 +935,21 @@ impl Editor {
                 .map(|user| user.avatar_uri.clone())
         });
 
-        let hunk_key = new_hunk_key;
-        let (placement, placeholder) = if hunk_key.is_whole_file {
-            (
-                BlockPlacement::Above(hunk_key.hunk_start_anchor),
-                "Comment on this file…",
-            )
+        let placement = if hunk_key.is_whole_file {
+            BlockPlacement::Above(hunk_key.hunk_start_anchor)
         } else {
-            (
-                BlockPlacement::Below(
-                    buffer_snapshot.anchor_after(anchor_range.end.to_point(&buffer_snapshot)),
-                ),
-                "Add a review comment...",
+            // Create anchor at the end of the last row so the block appears immediately below it
+            let end_multi_buffer_row =
+                MultiBufferRow(anchor_range.end.to_point(&buffer_snapshot).row);
+            let line_len = buffer_snapshot.line_len(end_multi_buffer_row);
+            BlockPlacement::Below(
+                buffer_snapshot.anchor_after(Point::new(end_multi_buffer_row.0, line_len)),
             )
+        };
+        let placeholder = if hunk_key.is_whole_file {
+            "Comment on this file…"
+        } else {
+            "Add a review comment..."
         };
 
         // Create the prompt editor for the review input
@@ -751,7 +975,8 @@ impl Editor {
         });
 
         // Calculate initial height based on existing comments for this hunk
-        let initial_height = self.calculate_overlay_height(&hunk_key, true, &buffer_snapshot);
+        let initial_height =
+            self.calculate_overlay_height(&hunk_key, true, show_input, &buffer_snapshot);
 
         // Create the overlay block
         let prompt_editor_for_render = prompt_editor.clone();
@@ -784,18 +1009,14 @@ impl Editor {
             prompt_editor: prompt_editor.clone(),
             hunk_key,
             comments_expanded: true,
+            show_input,
             inline_edit_editors: HashMap::default(),
             inline_edit_subscriptions: HashMap::default(),
             user_avatar_uri,
             _subscription: subscription,
         });
 
-        // Focus the prompt editor
-        let focus_handle = prompt_editor.focus_handle(cx);
-        window.focus(&focus_handle, cx);
-
-        cx.notify();
-        Some(block_id)
+        Some(prompt_editor)
     }
 
     /// Stores the diff review comment locally.
@@ -851,44 +1072,21 @@ impl Editor {
         cx.notify();
     }
 
-    /// Snapshot of every stored review comment, with line ranges resolved to
-    /// 1-indexed line numbers in the owning file. Ordering follows hunk
+    /// Snapshot of every stored review comment with text to send, with line
+    /// ranges resolved to 1-indexed line numbers in the owning file. Ordering follows hunk
     /// insertion order. The comments remain stored so they can be edited or
     /// exported again.
     pub fn review_comments_for_export(&self, cx: &App) -> Vec<ReviewCommentExport> {
         let snapshot = self.buffer.read(cx).snapshot(cx);
         let mut exports = Vec::new();
         for (hunk_key, comments) in &self.stored_review_comments {
-            for comment in comments {
+            for comment in comments.iter().filter(|comment| comment.is_pending()) {
                 let (lines, code_excerpt) = if hunk_key.is_whole_file {
                     (None, String::new())
+                } else if let Some(location) = &comment.old_location {
+                    (Some(location.lines), location.code_excerpt.clone())
                 } else {
-                    let start_point = comment.range.start.to_point(&snapshot);
-                    let end_point = comment.range.end.to_point(&snapshot);
-                    let start_row = snapshot
-                        .point_to_buffer_point(start_point)
-                        .map(|(_, point)| point.row)
-                        .unwrap_or(start_point.row);
-                    let end_row = snapshot
-                        .point_to_buffer_point(end_point)
-                        .map(|(_, point)| point.row)
-                        .unwrap_or(end_point.row);
-                    let excerpt_range = Point::new(start_point.row, 0)
-                        ..Point::new(
-                            end_point.row,
-                            snapshot.line_len(MultiBufferRow(end_point.row)),
-                        );
-                    let code_excerpt = snapshot
-                        .text_for_range(excerpt_range)
-                        .collect::<String>()
-                        .lines()
-                        .take(REVIEW_EXCERPT_MAX_LINES)
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    let lines = ReviewCommentLines {
-                        start_line: start_row as usize + 1,
-                        end_line: end_row as usize + 1,
-                    };
+                    let (lines, code_excerpt) = review_lines_and_excerpt(&comment.range, &snapshot);
                     (Some(lines), code_excerpt)
                 };
                 exports.push(ReviewCommentExport {
@@ -897,6 +1095,7 @@ impl Editor {
                     lines,
                     comment: comment.comment.clone(),
                     code_excerpt,
+                    reply_to_thread: comment.thread.as_ref().map(|thread| thread.id.clone()),
                 });
             }
         }
@@ -929,15 +1128,17 @@ impl Editor {
         self.sync_diff_review_overlays(cx);
     }
 
-    /// Returns the total count of stored review comments across all hunks.
+    /// Returns how many stored review comments have text waiting to be sent.
+    /// Existing threads without a draft reply aren't counted.
     pub(super) fn total_review_comment_count(&self) -> usize {
         self.stored_review_comments
             .iter()
-            .map(|(_, v)| v.len())
-            .sum()
+            .flat_map(|(_, comments)| comments)
+            .filter(|comment| comment.is_pending())
+            .count()
     }
 
-    /// Adds a new review comment to a specific hunk.
+    /// Adds a new review comment by the user to a specific hunk.
     pub(super) fn add_review_comment(
         &mut self,
         hunk_key: DiffHunkKey,
@@ -945,12 +1146,35 @@ impl Editor {
         anchor_range: Range<Anchor>,
         cx: &mut Context<Self>,
     ) -> usize {
+        self.add_review_comment_with_author(
+            hunk_key,
+            comment,
+            anchor_range,
+            ReviewCommentAuthor::User,
+            None,
+            None,
+            cx,
+        )
+    }
+
+    fn add_review_comment_with_author(
+        &mut self,
+        hunk_key: DiffHunkKey,
+        comment: String,
+        anchor_range: Range<Anchor>,
+        author: ReviewCommentAuthor,
+        thread: Option<ReviewThread>,
+        old_location: Option<OldReviewLocation>,
+        cx: &mut Context<Self>,
+    ) -> usize {
         let id = self.next_review_comment_id;
         self.next_review_comment_id += 1;
 
-        let stored_comment = StoredReviewComment::new(id, comment, anchor_range);
+        let stored_comment =
+            StoredReviewComment::new(id, comment, anchor_range, author, thread, old_location);
 
         let snapshot = self.buffer.read(cx).snapshot(cx);
+
         // Find existing entry for this hunk or add a new one
         if let Some((_, comments)) = self
             .stored_review_comments
@@ -970,6 +1194,233 @@ impl Editor {
         id
     }
 
+    /// Places review comments on the lines or files they refer to and shows
+    /// them, without moving focus. Returns the placements that aren't in this
+    /// editor, such as comments on code outside the diff's excerpts.
+    pub fn place_review_comments(
+        &mut self,
+        placements: Vec<ReviewCommentPlacement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<ReviewCommentPlacement> {
+        let snapshot = self.buffer.read(cx).snapshot(cx);
+
+        // Deleted rows report the id of the diff's base text buffer, so the
+        // cache is keyed by whichever id a row reports.
+        let mut paths_by_buffer_id =
+            HashMap::<BufferId, Option<Arc<util::rel_path::RelPath>>>::default();
+        let mut rows =
+            HashMap::<(Arc<util::rel_path::RelPath>, ReviewCommentSide, u32), u32>::default();
+        for info in snapshot.row_infos(MultiBufferRow(0)) {
+            let (Some(multibuffer_row), Some(buffer_row), Some(buffer_id)) =
+                (info.multibuffer_row, info.buffer_row, info.buffer_id)
+            else {
+                continue;
+            };
+            let path = paths_by_buffer_id
+                .entry(buffer_id)
+                .or_insert_with(|| review_path_at(&snapshot, Point::new(multibuffer_row.0, 0)))
+                .clone();
+            let Some(path) = path else {
+                continue;
+            };
+            let side = if info.diff_status.is_some_and(|status| status.is_deleted()) {
+                ReviewCommentSide::Old
+            } else {
+                ReviewCommentSide::New
+            };
+            rows.entry((path, side, buffer_row))
+                .or_insert(multibuffer_row.0);
+        }
+
+        let buffer_for_path = |path: &Arc<util::rel_path::RelPath>| {
+            snapshot.excerpts().find_map(|excerpt| {
+                snapshot
+                    .buffer_for_id(excerpt.context.start.buffer_id)
+                    .filter(|buffer| buffer.file().is_some_and(|file| file.path() == path))
+            })
+        };
+        // Old lines without a deleted row of their own are unchanged, or are
+        // shown by the other half of a split diff. Either way the comment goes
+        // where that line is, or was, in the new version.
+        let nearest_row_for_old_line = |path: &Arc<util::rel_path::RelPath>, line: u32| {
+            let buffer = buffer_for_path(path)?;
+            let diff = snapshot.diff_for_buffer_id(buffer.remote_id())?;
+            let old_point = Point::new(line.checked_sub(1)?, 0);
+            if old_point > diff.base_text().max_point() {
+                return None;
+            }
+            let row = diff.base_text_point_to_buffer_point(old_point, buffer).row;
+            rows.get(&(path.clone(), ReviewCommentSide::New, row))
+                .copied()
+        };
+        let old_location = |path: &Arc<util::rel_path::RelPath>, lines: ReviewCommentLines| {
+            if lines.start_side != ReviewCommentSide::Old || lines.side != ReviewCommentSide::Old {
+                return None;
+            }
+            let buffer = buffer_for_path(path)?;
+            let diff = snapshot.diff_for_buffer_id(buffer.remote_id())?;
+            let line_count = lines
+                .end_line
+                .saturating_sub(lines.start_line)
+                .saturating_add(1);
+            let code_excerpt = diff
+                .base_text()
+                .text()
+                .lines()
+                .skip(lines.start_line.saturating_sub(1) as usize)
+                .take((line_count as usize).min(REVIEW_EXCERPT_MAX_LINES))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Some(OldReviewLocation {
+                lines,
+                code_excerpt,
+            })
+        };
+
+        let locate_lines = |path: &Arc<util::rel_path::RelPath>, lines: ReviewCommentLines| {
+            let row_for_line = |side: ReviewCommentSide, line: u32| {
+                let row = line.checked_sub(1)?;
+                rows.get(&(path.clone(), side, row)).copied()
+            };
+            let start_row = row_for_line(lines.start_side, lines.start_line);
+            let end_row = row_for_line(lines.side, lines.end_line);
+            let (start_row, end_row) = match (start_row, end_row) {
+                (Some(start), Some(end)) => (start.min(end), start.max(end)),
+                // GitHub anchors a thread at its last line, so that one
+                // alone is enough to show it.
+                (None, Some(row)) | (Some(row), None) => (row, row),
+                (None, None) if lines.side == ReviewCommentSide::Old => {
+                    let row = nearest_row_for_old_line(path, lines.end_line)?;
+                    (row, row)
+                }
+                (None, None) => return None,
+            };
+
+            let start_point = Point::new(start_row, 0);
+            let end_point = Point::new(end_row, snapshot.line_len(MultiBufferRow(end_row)));
+            let anchor_range =
+                snapshot.anchor_after(start_point)..snapshot.anchor_before(end_point);
+            let hunk_key = DiffHunkKey {
+                file_path: path.clone(),
+                hunk_start_anchor: snapshot.anchor_before(start_point),
+                is_whole_file: false,
+            };
+            Some((anchor_range, hunk_key))
+        };
+        let locate_file = |path: &Arc<util::rel_path::RelPath>| {
+            file_review_location(&snapshot, buffer_for_path(path)?.remote_id())
+        };
+
+        let mut unplaced = Vec::new();
+        let mut placed_any = false;
+        for placement in placements {
+            let location = match placement.lines {
+                Some(lines) => locate_lines(&placement.path, lines),
+                None => locate_file(&placement.path),
+            };
+            let Some((anchor_range, hunk_key)) = location else {
+                unplaced.push(placement);
+                continue;
+            };
+            self.add_review_comment_with_author(
+                hunk_key.clone(),
+                placement.body,
+                anchor_range.clone(),
+                placement.author,
+                placement.thread,
+                placement
+                    .lines
+                    .and_then(|lines| old_location(&placement.path, lines)),
+                cx,
+            );
+            let has_overlay = self
+                .diff_review_overlays
+                .iter()
+                .any(|overlay| Self::hunk_keys_match(&overlay.hunk_key, &hunk_key, &snapshot));
+            if has_overlay {
+                self.refresh_diff_review_overlay_height(&hunk_key, window, cx);
+            } else {
+                self.insert_diff_review_overlay(anchor_range, hunk_key, false, window, cx);
+            }
+            placed_any = true;
+        }
+
+        if placed_any {
+            cx.notify();
+        }
+        unplaced
+    }
+
+    /// Removes every comment that belongs to an existing forge thread, so a
+    /// fresh copy of the threads can be placed. Draft replies are lost.
+    pub fn clear_review_threads(&mut self, cx: &mut Context<Self>) {
+        self.remove_review_comments_where(|comment| comment.thread.is_some(), cx);
+    }
+
+    /// Removes every comment a review agent wrote, including ones the user
+    /// edited, so a new review doesn't repeat them.
+    pub fn clear_agent_review_comments(&mut self, cx: &mut Context<Self>) {
+        self.remove_review_comments_where(
+            |comment| {
+                comment.thread.is_none()
+                    && matches!(comment.author, ReviewCommentAuthor::Agent { .. })
+            },
+            cx,
+        );
+    }
+
+    fn remove_review_comments_where(
+        &mut self,
+        should_remove: impl Fn(&StoredReviewComment) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        let has_matches = self
+            .stored_review_comments
+            .iter()
+            .flat_map(|(_, comments)| comments)
+            .any(&should_remove);
+        if !has_matches {
+            return;
+        }
+        for (_, comments) in &mut self.stored_review_comments {
+            comments.retain(|comment| !should_remove(comment));
+        }
+        self.stored_review_comments
+            .retain(|(_, comments)| !comments.is_empty());
+        for overlay in &mut self.diff_review_overlays {
+            overlay.inline_edit_editors.clear();
+            overlay.inline_edit_subscriptions.clear();
+        }
+        cx.emit(EditorEvent::ReviewCommentsChanged {
+            total_count: self.total_review_comment_count(),
+        });
+        self.sync_diff_review_overlays(cx);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_review_thread_collapsed(
+        &mut self,
+        action: &ToggleReviewThreadCollapsed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let hunk_key = self
+            .stored_review_comments
+            .iter_mut()
+            .find_map(|(key, comments)| {
+                let comment = comments
+                    .iter_mut()
+                    .find(|comment| comment.id == action.id)?;
+                comment.is_thread_collapsed = !comment.is_thread_collapsed;
+                Some(key.clone())
+            });
+        if let Some(hunk_key) = hunk_key {
+            self.refresh_diff_review_overlay_height(&hunk_key, window, cx);
+            cx.notify();
+        }
+    }
+
     /// Stores a diagnostic as a review comment on the lines it covers.
     pub fn add_diagnostic_review_comment(
         &mut self,
@@ -987,9 +1438,7 @@ impl Editor {
         // Must match the key `show_diff_review_overlay` computes for this row, so
         // that the overlay lists the new comment.
         let hunk_key = DiffHunkKey {
-            file_path: buffer_snapshot
-                .file_at(line_start)
-                .map(|file| file.path().clone())
+            file_path: review_path_at(buffer_snapshot, line_start)
                 .unwrap_or_else(|| Arc::from(util::rel_path::RelPath::empty())),
             hunk_start_anchor: buffer_snapshot.anchor_before(line_start),
             is_whole_file: false,
@@ -1335,17 +1784,37 @@ impl Editor {
         cx.notify();
     }
 
-    /// Dismisses all diff review overlays.
-    pub(super) fn dismiss_all_diff_review_overlays(&mut self, cx: &mut Context<Self>) {
-        if self.diff_review_overlays.is_empty() {
-            return;
+    /// Closes the new-comment inputs and the overlays that have no comments,
+    /// keeping stored comments visible. Returns whether anything closed.
+    pub(super) fn close_diff_review_inputs(&mut self, cx: &mut Context<Self>) -> bool {
+        let snapshot = self.buffer.read(cx).snapshot(cx);
+        let mut changed = false;
+        let mut block_ids_to_remove = HashSet::default();
+        let mut kept_hunk_keys = Vec::new();
+        let overlays = std::mem::take(&mut self.diff_review_overlays);
+        for mut overlay in overlays {
+            if self.hunk_comment_count(&overlay.hunk_key, &snapshot) == 0 {
+                block_ids_to_remove.insert(overlay.block_id);
+                changed = true;
+                continue;
+            }
+            if overlay.show_input {
+                overlay.show_input = false;
+                kept_hunk_keys.push(overlay.hunk_key.clone());
+                changed = true;
+            }
+            self.diff_review_overlays.push(overlay);
         }
-        let block_ids: HashSet<_> = self
-            .diff_review_overlays
-            .drain(..)
-            .map(|overlay| overlay.block_id)
-            .collect();
-        self.remove_blocks(block_ids, None, cx);
+        if !block_ids_to_remove.is_empty() {
+            self.remove_blocks(block_ids_to_remove, None, cx);
+        }
+        for hunk_key in kept_hunk_keys {
+            self.refresh_diff_review_overlay_height_without_window(&hunk_key, cx);
+        }
+        if changed {
+            cx.notify();
+        }
+        changed
     }
 
     /// Action handler for SubmitDiffReviewComment.
@@ -1384,11 +1853,17 @@ impl Editor {
             .unwrap_or(0)
     }
 
-    /// Removes a review comment by ID from any hunk.
+    /// Removes a review comment by ID from any hunk. A comment on an existing
+    /// thread only loses its draft reply, since the thread itself stays on
+    /// the forge.
     pub(super) fn remove_review_comment(&mut self, id: usize, cx: &mut Context<Self>) -> bool {
         for (_, comments) in self.stored_review_comments.iter_mut() {
             if let Some(index) = comments.iter().position(|c| c.id == id) {
-                comments.remove(index);
+                if comments[index].thread.is_some() {
+                    comments[index].comment.clear();
+                } else {
+                    comments.remove(index);
+                }
                 cx.emit(EditorEvent::ReviewCommentsChanged {
                     total_count: self.total_review_comment_count(),
                 });
@@ -1558,7 +2033,8 @@ impl Editor {
                     // Create inline editor
                     let parent_editor = cx.entity().downgrade();
                     let inline_editor = cx.new(|cx| {
-                        let mut editor = Editor::single_line(window, cx);
+                        let mut editor = Editor::auto_height(1, 12, window, cx);
+                        editor.set_soft_wrap();
                         editor.set_text(&*comment_text, window, cx);
                         // Select all text for easy replacement
                         editor.select_all(&crate::actions::SelectAll, window, cx);
@@ -1734,6 +2210,22 @@ impl Editor {
             .map(|o| o.hunk_key.clone());
 
         self.remove_review_comment(action.id, cx);
+
+        // Without comments or an input there is nothing left to show.
+        let snapshot = self.buffer.read(cx).snapshot(cx);
+        let empty_blocks = self
+            .diff_review_overlays
+            .iter()
+            .filter(|overlay| {
+                !overlay.show_input && self.hunk_comment_count(&overlay.hunk_key, &snapshot) == 0
+            })
+            .map(|overlay| overlay.block_id)
+            .collect::<HashSet<_>>();
+        if !empty_blocks.is_empty() {
+            self.diff_review_overlays
+                .retain(|overlay| !empty_blocks.contains(&overlay.block_id));
+            self.remove_blocks(empty_blocks, None, cx);
+        }
 
         // Refresh the overlay height after removing a comment
         if let Some(hunk_key) = hunk_key.or(overlay_hunk_key) {
@@ -2295,14 +2787,18 @@ impl Editor {
     /// Calculates the appropriate block height for the diff review overlay.
     /// Height is in lines: 2 for input row, 1 for header when comments exist,
     /// and 2 lines per comment when expanded.
+    /// An estimate the editor corrects once the overlay is measured, since
+    /// long comments wrap onto more lines.
     pub(super) fn calculate_overlay_height(
         &self,
         hunk_key: &DiffHunkKey,
         comments_expanded: bool,
+        show_input: bool,
         snapshot: &MultiBufferSnapshot,
     ) -> u32 {
         let comment_count = self.hunk_comment_count(hunk_key, snapshot);
-        let base_height: u32 = 2; // Input row with avatar and buttons
+        // Input row with avatar and buttons
+        let base_height: u32 = if show_input { 2 } else { 0 };
 
         if comment_count == 0 {
             base_height
@@ -2676,7 +3172,7 @@ impl Editor {
     ) {
         // Extract all needed data from overlay first to avoid borrow conflicts
         let snapshot = self.buffer.read(cx).snapshot(cx);
-        let (comments_expanded, block_id, prompt_editor) = {
+        let (comments_expanded, show_input, block_id, prompt_editor) = {
             let Some(overlay) = self
                 .diff_review_overlays
                 .iter()
@@ -2687,13 +3183,15 @@ impl Editor {
 
             (
                 overlay.comments_expanded,
+                overlay.show_input,
                 overlay.block_id,
                 overlay.prompt_editor.clone(),
             )
         };
 
         // Calculate new height
-        let new_height = self.calculate_overlay_height(hunk_key, comments_expanded, &snapshot);
+        let new_height =
+            self.calculate_overlay_height(hunk_key, comments_expanded, show_input, &snapshot);
 
         // Update the block height using resize_blocks (avoids flicker)
         let mut heights = HashMap::default();
@@ -2757,14 +3255,22 @@ impl Editor {
         let theme = cx.theme();
         let colors = theme.colors();
 
-        let (comments, comments_expanded, inline_editors, user_avatar_uri, line_ranges) =
+        let (comments, comments_expanded, show_input, inline_editors, user_avatar_uri, line_ranges) =
             editor_handle
                 .upgrade()
                 .map(|editor| {
                     let editor = editor.read(cx);
                     let snapshot = editor.buffer().read(cx).snapshot(cx);
-                    let comments = editor.comments_for_hunk(hunk_key, &snapshot).to_vec();
-                    let (expanded, editors, avatar_uri, line_ranges) = editor
+                    let mut comments = editor.comments_for_hunk(hunk_key, &snapshot).to_vec();
+                    for comment in &mut comments {
+                        // Under its own deleted row a comment needs no label.
+                        let (side, _) =
+                            review_side_and_row(&snapshot, comment.range.end.to_point(&snapshot));
+                        if side == ReviewCommentSide::Old {
+                            comment.old_location = None;
+                        }
+                    }
+                    let (expanded, show_input, editors, avatar_uri, line_ranges) = editor
                         .diff_review_overlays
                         .iter()
                         .find(|overlay| {
@@ -2786,6 +3292,7 @@ impl Editor {
                                 .collect();
                             (
                                 o.comments_expanded,
+                                o.show_input,
                                 o.inline_edit_editors.clone(),
                                 o.user_avatar_uri.clone(),
                                 if ranges.is_empty() {
@@ -2795,10 +3302,17 @@ impl Editor {
                                 },
                             )
                         })
-                        .unwrap_or((true, HashMap::default(), None, None));
-                    (comments, expanded, editors, avatar_uri, line_ranges)
+                        .unwrap_or((true, true, HashMap::default(), None, None));
+                    (
+                        comments,
+                        expanded,
+                        show_input,
+                        editors,
+                        avatar_uri,
+                        line_ranges,
+                    )
                 })
-                .unwrap_or((Vec::new(), true, HashMap::default(), None, None));
+                .unwrap_or((Vec::new(), true, true, HashMap::default(), None, None));
 
         let comment_count = comments.len();
         let avatar_size = px(20.);
@@ -2836,71 +3350,75 @@ impl Editor {
                 }
             })
             // Top row: editable input with user's avatar
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_1p5()
-                    .rounded_md()
-                    .bg(colors.surface_background)
-                    .child(
-                        div()
-                            .size(avatar_size)
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .overflow_hidden()
-                            .child(if let Some(ref avatar_uri) = user_avatar_uri {
-                                Avatar::new(avatar_uri.clone())
-                                    .size(avatar_size)
-                                    .into_any_element()
-                            } else {
-                                Icon::new(IconName::Person)
-                                    .size(IconSize::Small)
-                                    .color(ui::Color::Muted)
-                                    .into_any_element()
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .border_1()
-                            .border_color(colors.border)
-                            .rounded_md()
-                            .bg(colors.editor_background)
-                            .px_2()
-                            .py_1()
-                            .child(prompt_editor.clone()),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .gap_1()
-                            .child(
-                                IconButton::new("diff-review-close", IconName::Close)
-                                    .icon_color(ui::Color::Muted)
-                                    .icon_size(action_icon_size)
-                                    .tooltip(Tooltip::text("Close"))
-                                    .on_click(|_, window, cx| {
-                                        window
-                                            .dispatch_action(Box::new(crate::actions::Cancel), cx);
-                                    }),
-                            )
-                            .child(
-                                IconButton::new("diff-review-add", IconName::Return)
-                                    .icon_color(ui::Color::Muted)
-                                    .icon_size(action_icon_size)
-                                    .tooltip(Tooltip::text("Add comment"))
-                                    .on_click(|_, window, cx| {
-                                        window.dispatch_action(
-                                            Box::new(crate::actions::SubmitDiffReviewComment),
-                                            cx,
-                                        );
-                                    }),
-                            ),
-                    ),
-            )
+            .when(show_input, |el| {
+                el.child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .py_1p5()
+                        .rounded_md()
+                        .bg(colors.surface_background)
+                        .child(
+                            div()
+                                .size(avatar_size)
+                                .flex_shrink_0()
+                                .rounded_full()
+                                .overflow_hidden()
+                                .child(if let Some(ref avatar_uri) = user_avatar_uri {
+                                    Avatar::new(avatar_uri.clone())
+                                        .size(avatar_size)
+                                        .into_any_element()
+                                } else {
+                                    Icon::new(IconName::Person)
+                                        .size(IconSize::Small)
+                                        .color(ui::Color::Muted)
+                                        .into_any_element()
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .border_1()
+                                .border_color(colors.border)
+                                .rounded_md()
+                                .bg(colors.editor_background)
+                                .px_2()
+                                .py_1()
+                                .child(prompt_editor.clone()),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .gap_1()
+                                .child(
+                                    IconButton::new("diff-review-close", IconName::Close)
+                                        .icon_color(ui::Color::Muted)
+                                        .icon_size(action_icon_size)
+                                        .tooltip(Tooltip::text("Close"))
+                                        .on_click(|_, window, cx| {
+                                            window.dispatch_action(
+                                                Box::new(crate::actions::Cancel),
+                                                cx,
+                                            );
+                                        }),
+                                )
+                                .child(
+                                    IconButton::new("diff-review-add", IconName::Return)
+                                        .icon_color(ui::Color::Muted)
+                                        .icon_size(action_icon_size)
+                                        .tooltip(Tooltip::text("Add comment"))
+                                        .on_click(|_, window, cx| {
+                                            window.dispatch_action(
+                                                Box::new(crate::actions::SubmitDiffReviewComment),
+                                                cx,
+                                            );
+                                        }),
+                                ),
+                        ),
+                )
+            })
             // Expandable comments section (only shown when there are comments)
             .when(comment_count > 0, |el| {
                 el.child(Self::render_comments_section(
@@ -2983,6 +3501,159 @@ impl Editor {
             })
     }
 
+    fn render_comment_author_avatar(
+        author: &ReviewCommentAuthor,
+        user_avatar_uri: Option<&SharedUri>,
+        avatar_size: Pixels,
+    ) -> AnyElement {
+        let avatar_uri = match author {
+            ReviewCommentAuthor::User => user_avatar_uri.cloned(),
+            ReviewCommentAuthor::Remote { avatar_uri, .. } => avatar_uri.clone(),
+            ReviewCommentAuthor::Agent { .. } => None,
+        };
+        let fallback_icon = match author {
+            ReviewCommentAuthor::Agent { .. } => IconName::Sparkle,
+            ReviewCommentAuthor::User | ReviewCommentAuthor::Remote { .. } => IconName::Person,
+        };
+        div()
+            .size(avatar_size)
+            .flex_shrink_0()
+            .rounded_full()
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(if let Some(avatar_uri) = avatar_uri {
+                Avatar::new(avatar_uri).size(avatar_size).into_any_element()
+            } else {
+                Icon::new(fallback_icon)
+                    .size(IconSize::Small)
+                    .color(ui::Color::Muted)
+                    .into_any_element()
+            })
+            .into_any_element()
+    }
+
+    fn review_comment_author_name(author: &ReviewCommentAuthor) -> SharedString {
+        match author {
+            ReviewCommentAuthor::User => "You".into(),
+            ReviewCommentAuthor::Agent { name } => name.clone(),
+            ReviewCommentAuthor::Remote { login, .. } => login.clone(),
+        }
+    }
+
+    fn render_review_message(
+        author: &ReviewCommentAuthor,
+        body: SharedString,
+        user_avatar_uri: Option<&SharedUri>,
+        avatar_size: Pixels,
+        colors: &theme::ThemeColors,
+    ) -> impl IntoElement {
+        h_flex()
+            .w_full()
+            .items_start()
+            .gap_2()
+            .child(Self::render_comment_author_avatar(
+                author,
+                user_avatar_uri,
+                avatar_size,
+            ))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        Label::new(Self::review_comment_author_name(author))
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .child(div().text_sm().text_color(colors.text).child(body)),
+            )
+    }
+
+    fn render_review_thread(
+        comment_id: usize,
+        thread: &ReviewThread,
+        old_lines_label: Option<String>,
+        is_collapsed: bool,
+        user_avatar_uri: Option<&SharedUri>,
+        avatar_size: Pixels,
+        action_icon_size: IconSize,
+        colors: &theme::ThemeColors,
+    ) -> impl IntoElement {
+        let first_author = thread
+            .messages
+            .first()
+            .map(|message| Self::review_comment_author_name(&message.author))
+            .unwrap_or_default();
+        let message_count = thread.messages.len();
+        let status = old_lines_label
+            .into_iter()
+            .chain(thread.is_resolved.then(|| "Resolved".to_string()))
+            .chain(thread.is_outdated.then(|| "Outdated".to_string()))
+            .collect::<Vec<_>>();
+
+        v_flex()
+            .w_full()
+            .gap_1p5()
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_1()
+                    .child(
+                        IconButton::new(
+                            format!("review-thread-toggle-{comment_id}"),
+                            if is_collapsed {
+                                IconName::ChevronRight
+                            } else {
+                                IconName::ChevronDown
+                            },
+                        )
+                        .icon_color(ui::Color::Muted)
+                        .icon_size(action_icon_size)
+                        .tooltip(Tooltip::text(if is_collapsed {
+                            "Expand Thread"
+                        } else {
+                            "Collapse Thread"
+                        }))
+                        .on_click(move |_, window, cx| {
+                            window.dispatch_action(
+                                Box::new(crate::actions::ToggleReviewThreadCollapsed {
+                                    id: comment_id,
+                                }),
+                                cx,
+                            );
+                        }),
+                    )
+                    .child(Label::new(first_author).size(LabelSize::Small))
+                    .when(is_collapsed && message_count > 1, |el| {
+                        el.child(
+                            Label::new(format!("and {} more", message_count - 1))
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        )
+                    })
+                    .when(!status.is_empty(), |el| {
+                        el.child(
+                            Label::new(status.join(" · "))
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        )
+                    }),
+            )
+            .when(!is_collapsed, |el| {
+                el.children(thread.messages.iter().map(|message| {
+                    Self::render_review_message(
+                        &message.author,
+                        message.body.clone(),
+                        user_avatar_uri,
+                        avatar_size,
+                        colors,
+                    )
+                }))
+            })
+    }
+
     fn render_comment_row(
         comment: StoredReviewComment,
         inline_editor: Option<Entity<Editor>>,
@@ -2992,96 +3663,167 @@ impl Editor {
         colors: &theme::ThemeColors,
     ) -> impl IntoElement {
         let comment_id = comment.id;
-        let is_editing = inline_editor.is_some();
+        let has_draft = comment.is_pending();
+        let is_thread = comment.thread.is_some();
+        let show_draft = has_draft || inline_editor.is_some();
+        let old_lines_label = comment.old_location.as_ref().map(OldReviewLocation::label);
 
-        h_flex()
+        let draft_actions = if inline_editor.is_some() {
+            h_flex()
+                .flex_shrink_0()
+                .gap_1()
+                .child(
+                    IconButton::new(
+                        format!("diff-review-cancel-edit-{comment_id}"),
+                        IconName::Close,
+                    )
+                    .icon_color(ui::Color::Muted)
+                    .icon_size(action_icon_size)
+                    .tooltip(Tooltip::text("Cancel"))
+                    .on_click(move |_, window, cx| {
+                        window.dispatch_action(
+                            Box::new(crate::actions::CancelEditReviewComment { id: comment_id }),
+                            cx,
+                        );
+                    }),
+                )
+                .child(
+                    IconButton::new(
+                        format!("diff-review-confirm-edit-{comment_id}"),
+                        IconName::Return,
+                    )
+                    .icon_color(ui::Color::Muted)
+                    .icon_size(action_icon_size)
+                    .tooltip(Tooltip::text("Confirm"))
+                    .on_click(move |_, window, cx| {
+                        window.dispatch_action(
+                            Box::new(crate::actions::ConfirmEditReviewComment { id: comment_id }),
+                            cx,
+                        );
+                    }),
+                )
+        } else {
+            h_flex()
+                .flex_shrink_0()
+                .gap_1()
+                .child(
+                    IconButton::new(format!("diff-review-edit-{comment_id}"), IconName::Pencil)
+                        .icon_color(ui::Color::Muted)
+                        .icon_size(action_icon_size)
+                        .tooltip(Tooltip::text("Edit"))
+                        .on_click(move |_, window, cx| {
+                            window.dispatch_action(
+                                Box::new(crate::actions::EditReviewComment { id: comment_id }),
+                                cx,
+                            );
+                        }),
+                )
+                .child(
+                    IconButton::new(format!("diff-review-delete-{comment_id}"), IconName::Trash)
+                        .icon_color(ui::Color::Muted)
+                        .icon_size(action_icon_size)
+                        .tooltip(Tooltip::text(if is_thread {
+                            "Discard Reply"
+                        } else {
+                            "Delete"
+                        }))
+                        .on_click(move |_, window, cx| {
+                            window.dispatch_action(
+                                Box::new(crate::actions::DeleteReviewComment { id: comment_id }),
+                                cx,
+                            );
+                        }),
+                )
+        };
+
+        let draft = h_flex()
             .w_full()
-            .items_center()
+            .items_start()
             .gap_2()
+            .child(Self::render_comment_author_avatar(
+                &comment.author,
+                user_avatar_uri.as_ref(),
+                avatar_size,
+            ))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .when(!matches!(comment.author, ReviewCommentAuthor::User), |el| {
+                        el.child(
+                            h_flex()
+                                .gap_1()
+                                .child(
+                                    Label::new(Self::review_comment_author_name(&comment.author))
+                                        .size(LabelSize::Small)
+                                        .color(Color::Muted),
+                                )
+                                .when_some(
+                                    old_lines_label.clone().filter(|_| !is_thread),
+                                    |el, label| {
+                                        el.child(
+                                            Label::new(label)
+                                                .size(LabelSize::Small)
+                                                .color(Color::Muted),
+                                        )
+                                    },
+                                ),
+                        )
+                    })
+                    .child(if let Some(editor) = inline_editor {
+                        div()
+                            .w_full()
+                            .border_1()
+                            .border_color(colors.border)
+                            .rounded_md()
+                            .bg(colors.editor_background)
+                            .px_2()
+                            .py_1()
+                            .child(editor)
+                            .into_any_element()
+                    } else {
+                        div()
+                            .text_sm()
+                            .text_color(colors.text)
+                            .child(comment.comment.clone())
+                            .into_any_element()
+                    }),
+            )
+            .child(draft_actions);
+
+        v_flex()
+            .w_full()
+            .gap_1p5()
             .px_2()
             .py_1p5()
             .rounded_md()
             .bg(colors.surface_background)
-            .child(
-                div()
-                    .size(avatar_size)
-                    .flex_shrink_0()
-                    .rounded_full()
-                    .overflow_hidden()
-                    .child(if let Some(ref avatar_uri) = user_avatar_uri {
-                        Avatar::new(avatar_uri.clone())
-                            .size(avatar_size)
-                            .into_any_element()
-                    } else {
-                        Icon::new(IconName::Person)
-                            .size(IconSize::Small)
-                            .color(ui::Color::Muted)
-                            .into_any_element()
-                    }),
-            )
-            .child(if let Some(editor) = inline_editor {
-                // Inline edit mode: show an editable text field
-                div()
-                    .flex_1()
-                    .border_1()
-                    .border_color(colors.border)
-                    .rounded_md()
-                    .bg(colors.editor_background)
-                    .px_2()
-                    .py_1()
-                    .child(editor)
-                    .into_any_element()
-            } else {
-                // Display mode: show the comment text
-                div()
-                    .flex_1()
-                    .text_sm()
-                    .text_color(colors.text)
-                    .child(comment.comment)
-                    .into_any_element()
+            .when_some(comment.thread.as_ref(), |el, thread| {
+                el.child(Self::render_review_thread(
+                    comment_id,
+                    thread,
+                    old_lines_label,
+                    comment.is_thread_collapsed,
+                    user_avatar_uri.as_ref(),
+                    avatar_size,
+                    action_icon_size,
+                    colors,
+                ))
             })
-            .child(if is_editing {
-                // Editing mode: show close and confirm buttons
-                h_flex()
-                    .gap_1()
-                    .child(
-                        IconButton::new(
-                            format!("diff-review-cancel-edit-{comment_id}"),
-                            IconName::Close,
-                        )
-                        .icon_color(ui::Color::Muted)
-                        .icon_size(action_icon_size)
-                        .tooltip(Tooltip::text("Cancel"))
-                        .on_click(move |_, window, cx| {
-                            window.dispatch_action(
-                                Box::new(crate::actions::CancelEditReviewComment {
-                                    id: comment_id,
-                                }),
-                                cx,
-                            );
-                        }),
-                    )
-                    .child(
-                        IconButton::new(
-                            format!("diff-review-confirm-edit-{comment_id}"),
-                            IconName::Return,
-                        )
-                        .icon_color(ui::Color::Muted)
-                        .icon_size(action_icon_size)
-                        .tooltip(Tooltip::text("Confirm"))
-                        .on_click(move |_, window, cx| {
-                            window.dispatch_action(
-                                Box::new(crate::actions::ConfirmEditReviewComment {
-                                    id: comment_id,
-                                }),
-                                cx,
-                            );
-                        }),
-                    )
-                    .into_any_element()
-            } else {
-                // Display mode: no action buttons for now (edit/delete not yet implemented)
-                gpui::Empty.into_any_element()
+            .when(show_draft, |el| el.child(draft))
+            .when(is_thread && !show_draft, |el| {
+                el.child(
+                    h_flex().pl_6().child(
+                        Button::new(format!("diff-review-reply-{comment_id}"), "Reply")
+                            .label_size(LabelSize::Small)
+                            .on_click(move |_, window, cx| {
+                                window.dispatch_action(
+                                    Box::new(crate::actions::EditReviewComment { id: comment_id }),
+                                    cx,
+                                );
+                            }),
+                    ),
+                )
             })
     }
 
@@ -3133,6 +3875,19 @@ impl Editor {
 
 #[cfg(test)]
 impl Editor {
+    /// Dismisses all diff review overlays.
+    pub(super) fn dismiss_all_diff_review_overlays(&mut self, cx: &mut Context<Self>) {
+        if self.diff_review_overlays.is_empty() {
+            return;
+        }
+        let block_ids: HashSet<_> = self
+            .diff_review_overlays
+            .drain(..)
+            .map(|overlay| overlay.block_id)
+            .collect();
+        self.remove_blocks(block_ids, None, cx);
+    }
+
     /// Returns the line range for the first diff review overlay, if one is active.
     /// Returns (start_row, end_row) as physical line numbers in the underlying file.
     pub(super) fn diff_review_line_range(&self, cx: &App) -> Option<(u32, u32)> {

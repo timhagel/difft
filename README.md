@@ -44,6 +44,7 @@ cargo build -p difft
 
 - [Install](./docs/difft/install.md)
 - [Reviewing](./docs/difft/reviewing.md)
+- [Reviewing pull requests](./docs/difft/pr-review.md)
 - [Sending reviews](./docs/difft/sending-reviews.md)
 - [T3 Code](./docs/difft/t3-code.md)
 

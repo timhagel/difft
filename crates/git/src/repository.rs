@@ -592,6 +592,73 @@ async fn read_commit_blob<R: smol::io::AsyncBufRead + Unpin>(
     })
 }
 
+/// Reads the old and new contents of every blob in `git diff --raw -z`
+/// output.
+async fn load_raw_diff_files(git: &GitBinary, raw_diff: &str) -> Result<Vec<CommitFile>> {
+    let changes = parse_git_diff_raw(raw_diff);
+
+    let mut cat_file_process = git
+        .build_command(&["cat-file", "--batch=%(objectsize)"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("starting git cat-file process")?;
+
+    let mut files = Vec::<CommitFile>::new();
+    let stdin = cat_file_process
+        .stdin
+        .take()
+        .context("git cat-file process has no stdin")?;
+    let stdout = cat_file_process
+        .stdout
+        .take()
+        .context("git cat-file process has no stdout")?;
+    let mut stdin = BufWriter::with_capacity(512, stdin);
+    let mut stdout = BufReader::new(stdout);
+    let mut info_line = String::new();
+    let mut newline = [b'\0'];
+    for change in changes {
+        let change = change?;
+        let path = change.path;
+        // git-show outputs `/`-delimited paths even on Windows.
+        let Some(rel_path) = RelPath::from_unix_str(path).log_err() else {
+            continue;
+        };
+
+        let objects = [change.new_object, change.old_object];
+        let mut has_blobs = false;
+        for object in objects.iter().flatten() {
+            if object.kind == CommitDiffObjectKind::Blob {
+                stdin.write_all(object.oid.as_bytes()).await?;
+                stdin.write_all(b"\n").await?;
+                has_blobs = true;
+            }
+        }
+        if has_blobs {
+            stdin.flush().await?;
+        }
+
+        let [new_object, old_object] = objects;
+        let new_object =
+            load_commit_object(new_object, &mut stdout, &mut info_line, &mut newline).await?;
+        let old_object =
+            load_commit_object(old_object, &mut stdout, &mut info_line, &mut newline).await?;
+        let is_binary = new_object.as_ref().is_some_and(|object| object.is_binary)
+            || old_object.as_ref().is_some_and(|object| object.is_binary);
+        let new_content = new_object.map(|object| object.content);
+        let old_content = old_object.map(|object| object.content);
+
+        files.push(CommitFile {
+            path: RepoPath(Arc::from(rel_path)),
+            old_content,
+            new_content,
+            is_binary,
+        })
+    }
+    Ok(files)
+}
+
 async fn load_commit_object<R: smol::io::AsyncBufRead + Unpin>(
     object: Option<CommitDiffObject<'_>>,
     stdout: &mut R,
@@ -655,13 +722,20 @@ pub enum FetchOptions {
     All,
     Unshallow,
     Remote(Remote),
+    /// Fetches specific refs, such as a pull request's head, into local refs.
+    Refspecs {
+        remote: Remote,
+        refspecs: Vec<String>,
+    },
 }
 
 impl FetchOptions {
     pub fn to_proto(&self) -> Option<String> {
         match self {
             FetchOptions::All | FetchOptions::Unshallow => None,
-            FetchOptions::Remote(remote) => Some(remote.clone().name.into()),
+            FetchOptions::Remote(remote) | FetchOptions::Refspecs { remote, .. } => {
+                Some(remote.clone().name.into())
+            }
         }
     }
 
@@ -679,7 +753,20 @@ impl FetchOptions {
         match self {
             Self::All => "Fetch all remotes".into(),
             Self::Unshallow => "Fetch missing history".into(),
-            Self::Remote(remote) => remote.name.clone(),
+            Self::Remote(remote) | Self::Refspecs { remote, .. } => remote.name.clone(),
+        }
+    }
+
+    fn fetch_args(&self) -> Vec<String> {
+        match self {
+            FetchOptions::All => vec!["--all".into()],
+            FetchOptions::Unshallow => vec!["--unshallow".into()],
+            FetchOptions::Remote(remote) => vec![remote.name.to_string()],
+            FetchOptions::Refspecs { remote, refspecs } => {
+                let mut args = vec![remote.name.to_string()];
+                args.extend(refspecs.iter().cloned());
+                args
+            }
         }
     }
 }
@@ -690,6 +777,9 @@ impl std::fmt::Display for FetchOptions {
             FetchOptions::All => write!(f, "--all"),
             FetchOptions::Unshallow => write!(f, "--unshallow"),
             FetchOptions::Remote(remote) => write!(f, "{}", remote.name),
+            FetchOptions::Refspecs { remote, refspecs } => {
+                write!(f, "{} {}", remote.name, refspecs.join(" "))
+            }
         }
     }
 }
@@ -930,6 +1020,16 @@ pub trait GitRepository: Send + Sync {
         ignore_shallow_boundary: bool,
         cx: AsyncApp,
     ) -> BoxFuture<'_, Result<CommitDiff>>;
+
+    /// Loads the changes `head` makes since its merge base with `base`, the
+    /// same diff a pull request shows.
+    fn load_merge_base_diff(
+        &self,
+        base: String,
+        head: String,
+        cx: AsyncApp,
+    ) -> BoxFuture<'_, Result<CommitDiff>>;
+
     fn blame(
         &self,
         path: RepoPath,
@@ -1483,70 +1583,40 @@ impl GitRepository for RealGitRepository {
             );
 
             let show_stdout = String::from_utf8_lossy(&show_output.stdout);
-            let changes = parse_git_diff_raw(&show_stdout);
+            let files = load_raw_diff_files(&git, &show_stdout).await?;
+            Ok(CommitDiff {
+                files,
+                is_shallow_boundary: false,
+            })
+        })
+        .boxed()
+    }
 
-            let mut cat_file_process = git
-                .build_command(&["cat-file", "--batch=%(objectsize)"])
-                .stdin(Stdio::piped())
+    fn load_merge_base_diff(
+        &self,
+        base: String,
+        head: String,
+        cx: AsyncApp,
+    ) -> BoxFuture<'_, Result<CommitDiff>> {
+        let git = self.git_binary();
+        cx.background_spawn(async move {
+            let diff_output = git
+                .build_command(&["diff", "-z", "--no-renames", "--raw", "--no-abbrev"])
+                .arg(format!("{base}...{head}"))
+                .arg("--")
+                .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
-                .spawn()
-                .context("starting git cat-file process")?;
-
-            let mut files = Vec::<CommitFile>::new();
-            let stdin = cat_file_process
-                .stdin
-                .take()
-                .context("git cat-file process has no stdin")?;
-            let stdout = cat_file_process
-                .stdout
-                .take()
-                .context("git cat-file process has no stdout")?;
-            let mut stdin = BufWriter::with_capacity(512, stdin);
-            let mut stdout = BufReader::new(stdout);
-            let mut info_line = String::new();
-            let mut newline = [b'\0'];
-            for change in changes {
-                let change = change?;
-                let path = change.path;
-                // git-show outputs `/`-delimited paths even on Windows.
-                let Some(rel_path) = RelPath::from_unix_str(path).log_err() else {
-                    continue;
-                };
-
-                let objects = [change.new_object, change.old_object];
-                let mut has_blobs = false;
-                for object in objects.iter().flatten() {
-                    if object.kind == CommitDiffObjectKind::Blob {
-                        stdin.write_all(object.oid.as_bytes()).await?;
-                        stdin.write_all(b"\n").await?;
-                        has_blobs = true;
-                    }
-                }
-                if has_blobs {
-                    stdin.flush().await?;
-                }
-
-                let [new_object, old_object] = objects;
-                let new_object =
-                    load_commit_object(new_object, &mut stdout, &mut info_line, &mut newline)
-                        .await?;
-                let old_object =
-                    load_commit_object(old_object, &mut stdout, &mut info_line, &mut newline)
-                        .await?;
-                let is_binary = new_object.as_ref().is_some_and(|object| object.is_binary)
-                    || old_object.as_ref().is_some_and(|object| object.is_binary);
-                let new_content = new_object.map(|object| object.content);
-                let old_content = old_object.map(|object| object.content);
-
-                files.push(CommitFile {
-                    path: RepoPath(Arc::from(rel_path)),
-                    old_content,
-                    new_content,
-                    is_binary,
-                })
-            }
-
+                .output()
+                .await
+                .context("starting git diff process")?;
+            anyhow::ensure!(
+                diff_output.status.success(),
+                "git diff failed: {}",
+                String::from_utf8_lossy(&diff_output.stderr)
+            );
+            let diff_stdout = String::from_utf8_lossy(&diff_output.stdout);
+            let files = load_raw_diff_files(&git, &diff_stdout).await?;
             Ok(CommitDiff {
                 files,
                 is_shallow_boundary: false,
@@ -2970,7 +3040,7 @@ impl GitRepository for RealGitRepository {
     ) -> BoxFuture<'_, Result<RemoteCommandOutput>> {
         let working_directory = self.command_directory();
         let git_directory = self.path();
-        let remote_name = format!("{}", fetch_options);
+        let fetch_args = fetch_options.fetch_args();
         let git_binary_path = self.system_git_binary_path.clone();
         let executor = cx.background_executor().clone();
         let is_trusted = self.is_trusted();
@@ -2985,7 +3055,9 @@ impl GitRepository for RealGitRepository {
                 executor,
                 is_trusted,
             );
-            git.run_remote_command(askpass, &env, &["fetch", &remote_name], |command| {
+            let mut args = vec!["fetch"];
+            args.extend(fetch_args.iter().map(String::as_str));
+            git.run_remote_command(askpass, &env, &args, |command| {
                 command.stdout(Stdio::piped()).stderr(Stdio::piped());
             })
             .await
@@ -4784,6 +4856,68 @@ mod tests {
         );
         assert_eq!(file.new_content.as_deref(), Some(b"target".as_slice()));
         assert_eq!(file.status(), CommitFileStatus::Modified);
+    }
+
+    #[gpui::test]
+    async fn test_load_merge_base_diff_ignores_base_branch_changes(cx: &mut TestAppContext) {
+        disable_git_global_config();
+        cx.executor().allow_parking();
+
+        let repo_dir = tempfile::tempdir().expect("failed to create temporary repository");
+        git_init_repo(repo_dir.path());
+        fs::write(repo_dir.path().join("shared.txt"), "one\n").expect("failed to write file");
+        git_command(repo_dir.path(), ["add", "shared.txt"]);
+        git_command(repo_dir.path(), ["commit", "-m", "initial"]);
+        git_command(repo_dir.path(), ["branch", "base"]);
+
+        git_command(repo_dir.path(), ["checkout", "-b", "feature"]);
+        fs::write(repo_dir.path().join("shared.txt"), "one\ntwo\n").expect("failed to write file");
+        fs::write(repo_dir.path().join("added.txt"), "new\n").expect("failed to write file");
+        git_command(repo_dir.path(), ["add", "."]);
+        git_command(repo_dir.path(), ["commit", "-m", "feature"]);
+
+        // Changes that land on the base branch after the feature branched off
+        // must not show up in the feature's diff.
+        git_command(repo_dir.path(), ["checkout", "base"]);
+        fs::write(repo_dir.path().join("base_only.txt"), "base\n").expect("failed to write file");
+        git_command(repo_dir.path(), ["add", "base_only.txt"]);
+        git_command(repo_dir.path(), ["commit", "-m", "base moved on"]);
+
+        let repository = RealGitRepository::new(
+            &repo_dir.path().join(".git"),
+            None,
+            Some("git".into()),
+            cx.executor(),
+        )
+        .expect("failed to open repository");
+
+        let diff = repository
+            .load_merge_base_diff("base".to_string(), "feature".to_string(), cx.to_async())
+            .await
+            .expect("failed to load merge base diff");
+        let mut files = diff
+            .files
+            .iter()
+            .map(|file| {
+                (
+                    file.path.as_unix_str().to_string(),
+                    file.old_content.clone(),
+                    file.new_content.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        files.sort();
+        assert_eq!(
+            files,
+            vec![
+                ("added.txt".to_string(), None, Some(b"new\n".to_vec())),
+                (
+                    "shared.txt".to_string(),
+                    Some(b"one\n".to_vec()),
+                    Some(b"one\ntwo\n".to_vec())
+                ),
+            ]
+        );
     }
 
     #[gpui::test]

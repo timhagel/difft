@@ -1064,6 +1064,14 @@ pub struct ConfirmEditReviewComment {
     pub id: usize,
 }
 
+/// Expands or collapses an existing review thread.
+#[derive(PartialEq, Clone, Deserialize, JsonSchema, Action)]
+#[action(namespace = editor)]
+#[serde(deny_unknown_fields)]
+pub struct ToggleReviewThreadCollapsed {
+    pub id: usize,
+}
+
 /// Cancels an inline edit of a review comment.
 #[derive(PartialEq, Clone, Deserialize, JsonSchema, Action)]
 #[action(namespace = editor)]

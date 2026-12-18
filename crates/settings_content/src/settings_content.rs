@@ -201,6 +201,7 @@ pub struct SettingsContent {
     pub git_panel: Option<GitPanelSettingsContent>,
     pub git_graph: Option<GitGraphSettingsContent>,
     pub review_export: Option<ReviewExportSettingsContent>,
+    pub pr_review: Option<PrReviewSettingsContent>,
 
     pub tabs: Option<ItemSettingsContent>,
     pub tab_bar: Option<TabBarSettingsContent>,
@@ -407,7 +408,7 @@ impl SettingsContent {
 fallible_options::flattened_deserialize!(SettingsContent {
     sections: { project, theme, extension, workspace, editor, remote },
     options: {
-        call_hierarchy, command_palette, file_finder, git_panel, git_graph, review_export, tabs, tab_bar, tab_switcher, status_bar, preview_tabs, agent,
+        call_hierarchy, command_palette, file_finder, git_panel, git_graph, review_export, pr_review, tabs, tab_bar, tab_switcher, status_bar, preview_tabs, agent,
         agent_servers, audio, auto_update, base_keymap, collaboration_panel, debugger, diagnostics,
         git,
         global_lsp_settings, image_viewer, markdown_preview, repl, helix_mode, hide_mouse,
@@ -868,6 +869,53 @@ pub struct ReviewExportSettingsContent {
     ///
     /// Default: null
     pub command: Option<ReviewExportCommandContent>,
+}
+
+#[with_fallible_options]
+#[derive(Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema, MergeFrom, Debug)]
+pub struct PrReviewSettingsContent {
+    /// Which agent "Start Review" runs on a pull request.
+    ///
+    /// - `auto`: T3 Code when the `t3` CLI is installed, otherwise `command`.
+    /// - `t3`: a new T3 Code thread in a worktree T3 creates at the pull
+    ///   request's head. The repository is added to T3 Code if it isn't a
+    ///   project yet.
+    /// - `command`: the configured `command`, run in the repository.
+    ///
+    /// Default: auto
+    pub agent: Option<PrReviewAgentKind>,
+    /// A program that receives the review prompt on stdin and writes its
+    /// review as JSON to the file named by `DIFFT_REVIEW_OUTPUT`.
+    ///
+    /// Default: null
+    pub command: Option<PrReviewCommandContent>,
+    /// A file holding the review prompt. Leave unset to use the file that
+    /// "Edit Review Prompt" creates in the Difft config directory.
+    ///
+    /// Default: null
+    pub prompt_file: Option<String>,
+}
+
+#[with_fallible_options]
+#[derive(Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema, MergeFrom, Debug)]
+pub struct PrReviewCommandContent {
+    /// The program to run.
+    pub program: Option<String>,
+    /// Arguments passed to the program.
+    ///
+    /// Default: []
+    pub args: Option<Vec<String>>,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, MergeFrom,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PrReviewAgentKind {
+    #[default]
+    Auto,
+    T3,
+    Command,
 }
 
 #[with_fallible_options]

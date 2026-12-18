@@ -1730,7 +1730,7 @@ mod tests {
         let comments = review["comments"].as_array().unwrap();
         assert_eq!(comments.len(), 2);
         assert_eq!(comments[0]["file_path"], "a.txt");
-        for field in ["start_line", "end_line"] {
+        for field in ["start_line", "end_line", "start_side", "side"] {
             assert!(comments[0].get(field).is_none());
             assert!(comments[1].get(field).is_some());
         }

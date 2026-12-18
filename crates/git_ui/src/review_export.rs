@@ -12,7 +12,7 @@
 
 use crate::diff_multibuffer::DiffMultibuffer;
 use anyhow::{Context as _, Result, anyhow, bail};
-use editor::ReviewCommentExport;
+use editor::{ReviewCommentExport, ReviewCommentSide};
 use futures::AsyncWriteExt as _;
 use git_ui_core::t3_threads::{self, RepoRoots, T3Thread, normalize_path};
 use gpui::{AppContext as _, Context, Entity, SharedString, Subscription, Task, WeakEntity};
@@ -235,8 +235,8 @@ async fn run_t3_json<T: serde::de::DeserializeOwned>(t3: &Path, args: &[&str]) -
     })
 }
 
-struct CommandOutput {
-    stdout: Vec<u8>,
+pub(crate) struct CommandOutput {
+    pub stdout: Vec<u8>,
 }
 
 /// Runs `program`, optionally feeding `stdin` and closing it right after, and
@@ -248,8 +248,32 @@ async fn run_command(
     current_dir: Option<&Path>,
     stdin: Option<&str>,
 ) -> Result<CommandOutput> {
+    run_command_inner(program, args, envs, current_dir, stdin, false).await
+}
+
+/// Like [`run_command`], but the program is killed when the returned future
+/// is dropped, so dropping its task cancels it.
+pub(crate) async fn run_cancellable_command(
+    program: &Path,
+    args: &[&str],
+    envs: &[(&str, &Path)],
+    current_dir: Option<&Path>,
+    stdin: Option<&str>,
+) -> Result<CommandOutput> {
+    run_command_inner(program, args, envs, current_dir, stdin, true).await
+}
+
+async fn run_command_inner(
+    program: &Path,
+    args: &[&str],
+    envs: &[(&str, &Path)],
+    current_dir: Option<&Path>,
+    stdin: Option<&str>,
+    kill_on_drop: bool,
+) -> Result<CommandOutput> {
     let mut command = new_command(program);
     command
+        .kill_on_drop(kill_on_drop)
         .args(args)
         .stdin(if stdin.is_some() {
             Stdio::piped()
@@ -273,7 +297,7 @@ async fn run_command(
         // A program that exits without reading stdin closes the pipe; its exit
         // status and stderr below explain why, so a write error is secondary.
         if let Err(error) = pipe.write_all(stdin.as_bytes()).await {
-            log::warn!("Writing review to `{}` failed: {error}", program.display());
+            log::warn!("Writing stdin of `{}` failed: {error}", program.display());
         }
         pipe.close().await.log_err();
         drop(pipe);
@@ -334,17 +358,7 @@ fn format_review(
 fn review_to_markdown(comments: &[ReviewCommentExport]) -> String {
     let mut markdown = String::from("Review comments from Difft:\n");
     for comment in comments {
-        let location = match comment.lines {
-            None => format!("{} (whole file)", comment.file_path),
-            Some(lines) if lines.start_line == lines.end_line => {
-                format!("{}:{}", comment.file_path, lines.start_line)
-            }
-            Some(lines) => format!(
-                "{}:{}-{}",
-                comment.file_path, lines.start_line, lines.end_line
-            ),
-        };
-        markdown.push_str(&format!("\n### {location}\n"));
+        markdown.push_str(&format!("\n### {}\n", markdown_location(comment)));
         if !comment.code_excerpt.is_empty() {
             let fence = "`".repeat(longest_backtick_run(&comment.code_excerpt).max(2) + 1);
             markdown.push_str(&format!("{fence}\n{}\n{fence}\n", comment.code_excerpt));
@@ -352,6 +366,35 @@ fn review_to_markdown(comments: &[ReviewCommentExport]) -> String {
         markdown.push_str(&format!("{}\n", comment.comment));
     }
     markdown
+}
+
+/// `path:line` or `path:start-end`. Lines on the old side of the diff are
+/// numbered as in the file before the change, so they're marked as removed.
+/// Comments on the whole file have no lines.
+fn markdown_location(comment: &ReviewCommentExport) -> String {
+    let path = &comment.file_path;
+    let Some(lines) = comment.lines else {
+        return format!("{path} (whole file)");
+    };
+    let (start, end) = (lines.start_line, lines.end_line);
+    match (lines.start_side, lines.side) {
+        (ReviewCommentSide::New, ReviewCommentSide::New) if start == end => {
+            format!("{path}:{start}")
+        }
+        (ReviewCommentSide::New, ReviewCommentSide::New) => format!("{path}:{start}-{end}"),
+        (ReviewCommentSide::Old, ReviewCommentSide::Old) if start == end => {
+            format!("{path}:{start} (removed)")
+        }
+        (ReviewCommentSide::Old, ReviewCommentSide::Old) => {
+            format!("{path}:{start}-{end} (removed)")
+        }
+        (ReviewCommentSide::Old, ReviewCommentSide::New) => {
+            format!("{path}: removed line {start} through line {end}")
+        }
+        (ReviewCommentSide::New, ReviewCommentSide::Old) => {
+            format!("{path}: line {start} through removed line {end}")
+        }
+    }
 }
 
 fn longest_backtick_run(text: &str) -> usize {
@@ -631,24 +674,22 @@ pub(crate) fn render_send_review_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use editor::ReviewCommentLines;
     use std::path::PathBuf;
 
-    fn comment(
-        path: &str,
-        start: usize,
-        end: usize,
-        excerpt: &str,
-        text: &str,
-    ) -> ReviewCommentExport {
+    fn comment(path: &str, start: u32, end: u32, excerpt: &str, text: &str) -> ReviewCommentExport {
         ReviewCommentExport {
             id: 0,
             file_path: path.to_string(),
-            lines: Some(editor::ReviewCommentLines {
+            lines: Some(ReviewCommentLines {
                 start_line: start,
                 end_line: end,
+                start_side: ReviewCommentSide::New,
+                side: ReviewCommentSide::New,
             }),
             comment: text.to_string(),
             code_excerpt: excerpt.to_string(),
+            reply_to_thread: None,
         }
     }
 
@@ -682,6 +723,19 @@ mod tests {
     }
 
     #[test]
+    fn test_markdown_marks_removed_lines() {
+        let mut removed = comment("src/a.rs", 4, 5, "", "Still used");
+        let lines = removed.lines.as_mut().unwrap();
+        lines.start_side = ReviewCommentSide::Old;
+        lines.side = ReviewCommentSide::Old;
+        let mut mixed = comment("src/a.rs", 4, 6, "", "Moved");
+        mixed.lines.as_mut().unwrap().start_side = ReviewCommentSide::Old;
+        let markdown = review_to_markdown(&[removed, mixed]);
+        assert!(markdown.contains("### src/a.rs:4-5 (removed)\n"));
+        assert!(markdown.contains("### src/a.rs: removed line 4 through line 6\n"));
+    }
+
+    #[test]
     fn test_markdown_fence_outgrows_backticks_in_excerpt() {
         let markdown =
             review_to_markdown(&[comment("a.md", 1, 1, "```rust\nfn main() {}\n```", "hm")]);
@@ -690,10 +744,13 @@ mod tests {
 
     #[test]
     fn test_json_format_omits_internal_id_and_includes_roots() {
+        let mut on_file = comment("b.rs", 1, 1, "", "Split this");
+        on_file.lines = None;
+        assert!(review_to_markdown(&[on_file.clone()]).contains("### b.rs (whole file)\nSplit"));
         let json = format_review(
             ReviewExportFormat::Json,
             &roots("/repo", false),
-            &[comment("a.rs", 1, 2, "x", "y")],
+            &[comment("a.rs", 1, 2, "x", "y"), on_file],
         )
         .unwrap();
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
@@ -702,6 +759,9 @@ mod tests {
         assert_eq!(value["comments"][0]["file_path"], "a.rs");
         assert_eq!(value["comments"][0]["code_excerpt"], "x");
         assert!(value["comments"][0].get("id").is_none());
+        assert_eq!(value["comments"][0]["start_line"], 1);
+        assert_eq!(value["comments"][0]["side"], "new");
+        assert!(value["comments"][1].get("start_line").is_none());
     }
 
     #[test]
