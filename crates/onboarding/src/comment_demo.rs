@@ -570,7 +570,9 @@ impl CommentDemo {
         }
 
         let start_line = EXAMPLE_DIFF_LINES[*range.start()].new_line.unwrap_or(11);
-        let end_line = EXAMPLE_DIFF_LINES[*range.end()].new_line.unwrap_or(start_line);
+        let end_line = EXAMPLE_DIFF_LINES[*range.end()]
+            .new_line
+            .unwrap_or(start_line);
         let was_empty = self.comments.is_empty();
         let id = self.next_comment_id;
         self.next_comment_id += 1;
@@ -762,10 +764,7 @@ impl CommentDemo {
                                 let stage_number = stage.index() + 1;
                                 let stage_duration = stage.duration();
                                 let animation_id = (
-                                    SharedString::from(format!(
-                                        "stage-progress-{}",
-                                        stage.index()
-                                    )),
+                                    SharedString::from(format!("stage-progress-{}", stage.index())),
                                     self.stage_generation,
                                 );
 
@@ -813,8 +812,9 @@ impl CommentDemo {
                                                     .text_size(px(10.))
                                                     .map(|this| {
                                                         if is_active {
-                                                            this.bg(colors.icon_accent)
-                                                                .text_color(colors.editor_background)
+                                                            this.bg(colors.icon_accent).text_color(
+                                                                colors.editor_background,
+                                                            )
                                                         } else if is_past {
                                                             this.bg(colors
                                                                 .icon_accent
@@ -876,9 +876,11 @@ impl CommentDemo {
                                 } else {
                                     "Play Demo"
                                 }))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.toggle_play_pause(cx);
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.toggle_play_pause(cx);
+                                    },
+                                )),
                             )
                             .child(
                                 IconButton::new("demo-replay", IconName::RotateCcw)
@@ -905,7 +907,10 @@ impl CommentDemo {
                             self.stage_generation,
                         ),
                         Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
-                        |this, delta| this.opacity(0.35 + delta * 0.65).mt(px((1.0 - delta) * 3.0)),
+                        |this, delta| {
+                            this.opacity(0.35 + delta * 0.65)
+                                .mt(px((1.0 - delta) * 3.0))
+                        },
                     ),
             )
     }
@@ -968,9 +973,11 @@ impl CommentDemo {
                                             .color(Color::Muted),
                                     )
                                     .tooltip(Tooltip::text("Copy Review Comments"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.copy_comments(cx);
-                                    })),
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.copy_comments(cx);
+                                        },
+                                    )),
                                 )
                                 .child(
                                     Button::new("demo-send-review", send_label)
@@ -982,13 +989,13 @@ impl CommentDemo {
                                         })
                                         .disabled(self.is_sending)
                                         .start_icon(
-                                            Icon::new(IconName::Send)
-                                                .size(IconSize::XSmall)
-                                                .color(if send_highlighted {
+                                            Icon::new(IconName::Send).size(IconSize::XSmall).color(
+                                                if send_highlighted {
                                                     Color::Accent
                                                 } else {
                                                     Color::Muted
-                                                }),
+                                                },
+                                            ),
                                         )
                                         .tooltip(Tooltip::text("Send Review Comments"))
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1004,9 +1011,7 @@ impl CommentDemo {
                                     Animation::new(Duration::from_millis(240))
                                         .with_easing(ease_out_quint()),
                                     |group, delta| {
-                                        group
-                                            .opacity(delta)
-                                            .mr(px((1.0 - delta) * -10.0))
+                                        group.opacity(delta).mr(px((1.0 - delta) * -10.0))
                                     },
                                 ),
                         )
@@ -1198,15 +1203,17 @@ impl CommentDemo {
                             .child(Icon::new(IconName::Plus).size(IconSize::XSmall));
 
                         if pulse_plus {
-                            this.child(button.with_animation(
-                                (
-                                    SharedString::new_static("demo-plus-reveal"),
-                                    self.stage_generation,
+                            this.child(
+                                button.with_animation(
+                                    (
+                                        SharedString::new_static("demo-plus-reveal"),
+                                        self.stage_generation,
+                                    ),
+                                    Animation::new(Duration::from_millis(260))
+                                        .with_easing(ease_out_quint()),
+                                    |element, delta| element.opacity(delta),
                                 ),
-                                Animation::new(Duration::from_millis(260))
-                                    .with_easing(ease_out_quint()),
-                                |element, delta| element.opacity(delta),
-                            ))
+                            )
                         } else {
                             this.child(button)
                         }
@@ -1248,21 +1255,20 @@ impl CommentDemo {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let colors = cx.theme().colors();
-        let start_line = EXAMPLE_DIFF_LINES[*selection.start()].new_line.unwrap_or(11);
+        let start_line = EXAMPLE_DIFF_LINES[*selection.start()]
+            .new_line
+            .unwrap_or(11);
         let end_line = EXAMPLE_DIFF_LINES[*selection.end()]
             .new_line
             .unwrap_or(start_line);
-        let range_label = (start_line != end_line)
-            .then(|| format!("Lines {start_line}-{end_line}"));
+        let range_label =
+            (start_line != end_line).then(|| format!("Lines {start_line}-{end_line}"));
         let comment_count = self.comments.len();
         let is_interactive = self.mode == DemoMode::Interactive;
         let is_typing_auto =
             !is_interactive && self.stage == DemoStage::AddComment && self.comments.is_empty();
 
-        let typed_preview: String = DEMO_COMMENT_TEXT
-            .chars()
-            .take(self.typed_chars)
-            .collect();
+        let typed_preview: String = DEMO_COMMENT_TEXT.chars().take(self.typed_chars).collect();
 
         let input_content: AnyElement = if is_interactive {
             if let Some(editor) = self.interactive_editor.as_ref() {
@@ -1285,12 +1291,7 @@ impl CommentDemo {
         } else {
             h_flex()
                 .items_center()
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(colors.text)
-                        .child(typed_preview),
-                )
+                .child(div().text_sm().text_color(colors.text).child(typed_preview))
                 .when(is_typing_auto, |this| {
                     this.child(
                         div()
@@ -1481,9 +1482,11 @@ impl CommentDemo {
                                             .icon_size(IconSize::XSmall)
                                             .icon_color(Color::Muted)
                                             .tooltip(Tooltip::text("Delete Comment"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.remove_comment(comment_id, cx);
-                                            })),
+                                            .on_click(
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.remove_comment(comment_id, cx);
+                                                }),
+                                            ),
                                         )
                                     })
                             }))
@@ -1495,11 +1498,7 @@ impl CommentDemo {
                             ),
                             Animation::new(Duration::from_millis(220))
                                 .with_easing(ease_out_quint()),
-                            |section, delta| {
-                                section
-                                    .opacity(delta)
-                                    .mt(px((1.0 - delta) * -4.0))
-                            },
+                            |section, delta| section.opacity(delta).mt(px((1.0 - delta) * -4.0)),
                         ),
                 )
             })
@@ -1646,9 +1645,7 @@ impl Render for CommentDemo {
                                     Animation::new(Duration::from_millis(220))
                                         .with_easing(ease_out_quint()),
                                     |toast_el, delta| {
-                                        toast_el
-                                            .opacity(delta)
-                                            .bottom(px(28.0 + delta * 8.0))
+                                        toast_el.opacity(delta).bottom(px(28.0 + delta * 8.0))
                                     },
                                 ),
                         )
@@ -1711,7 +1708,10 @@ fn format_comments_markdown(comments: &[DemoComment]) -> String {
     let mut output = String::from("Review comments from Difft:\n");
     for comment in comments {
         if comment.start_line == comment.end_line {
-            output.push_str(&format!("\n### {EXAMPLE_FILE_PATH}:{}\n", comment.start_line));
+            output.push_str(&format!(
+                "\n### {EXAMPLE_FILE_PATH}:{}\n",
+                comment.start_line
+            ));
         } else {
             output.push_str(&format!(
                 "\n### {EXAMPLE_FILE_PATH}:{}-{}\n",

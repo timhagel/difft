@@ -123,7 +123,7 @@ pub fn init(cx: &mut App) {
         // Existing tests assert on exact tab and diff state, so the automatic pin
         // is only installed in real builds; it is tested by calling it directly.
         if let Some(window) = window
-            && !cfg!(test)
+            && !cfg!(any(test, feature = "test-support"))
             && !workspace.project().read(cx).is_via_collab()
         {
             let pinned_repositories = Rc::new(RefCell::new(HashSet::default()));

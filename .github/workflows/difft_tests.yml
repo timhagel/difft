@@ -1,0 +1,55 @@
+name: Difft Tests
+
+# The inherited `run_tests` workflow only runs in Zed's own organizations, on
+# their private runners. This one runs on GitHub's standard runners.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: difft-tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 240
+    env:
+      CARGO_TERM_COLOR: always
+      # Saves about 20 GB of the runner's limited disk.
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      # The test build needs about 33 GB.
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          selected_xcode="$(realpath "$(xcode-select -p)/../..")"
+          for xcode in /Applications/Xcode*.app; do
+            if [[ ! -L "$xcode" && "$(realpath "$xcode")" != "$selected_xcode" ]]; then
+              sudo rm -rf "$xcode"
+            fi
+          done
+          sudo rm -rf /Library/Developer/CoreSimulator ~/Library/Android
+          df -h /
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Check keymaps
+        run: ./script/check-keymaps
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install Metal toolchain
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - uses: taiki-e/install-action@a6b2e2dcd845ddd7f509ce4f3ed3d922b80cc5d9
+        with:
+          tool: nextest
+      - name: Run tests
+        run: cargo nextest run --workspace --locked --no-fail-fast --profile ci

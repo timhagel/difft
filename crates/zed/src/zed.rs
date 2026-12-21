@@ -5987,6 +5987,7 @@ mod tests {
                 "project_search",
                 "project_symbols",
                 "projects",
+                "pull_requests",
                 "recent_projects",
                 "remote_debug",
                 "search",

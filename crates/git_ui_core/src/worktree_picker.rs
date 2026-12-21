@@ -4434,6 +4434,7 @@ mod tests {
                 })
                 .unwrap(),
             vec![
+                vec![Arc::from(checkout_path("alpha").as_path())],
                 vec![Arc::from(checkout_path("beta").as_path())],
                 vec![Arc::from(checkout_path("gamma").as_path())],
             ],
