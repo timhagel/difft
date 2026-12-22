@@ -802,6 +802,66 @@ mod tests {
         assert_eq!(picked.thread_id, "newest");
     }
 
+    fn resolve(
+        target: ReviewExportTargetKind,
+        command: Option<ReviewExportCommand>,
+    ) -> Result<ReviewTarget> {
+        futures::executor::block_on(resolve_target(
+            &ReviewExportSettings { target, command },
+            &roots("/repo", false),
+        ))
+    }
+
+    #[test]
+    fn test_configured_command_is_used_for_auto_and_command_targets() {
+        let command = ReviewExportCommand {
+            program: "/usr/local/bin/my-agent".to_string(),
+            args: vec!["review".to_string()],
+            format: ReviewExportFormat::Json,
+        };
+        for target in [
+            ReviewExportTargetKind::Auto,
+            ReviewExportTargetKind::Command,
+        ] {
+            let resolved = resolve(target, Some(command.clone())).unwrap();
+            assert_eq!(resolved, ReviewTarget::Command(command.clone()));
+            assert_eq!(resolved.label(), "my-agent");
+        }
+
+        let error = resolve(ReviewExportTargetKind::None, Some(command)).unwrap_err();
+        assert!(error.to_string().contains("disabled"), "{error}");
+        let error = resolve(ReviewExportTargetKind::Command, None).unwrap_err();
+        assert!(
+            error.to_string().contains("review_export.command"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn test_settings_ignore_command_with_blank_program() {
+        let settings = |program: &str| {
+            let content = serde_json::from_value::<SettingsContent>(serde_json::json!({
+                "review_export": {
+                    "command": { "program": program, "format": "json" }
+                }
+            }))
+            .unwrap();
+            ReviewExportSettings::from_settings(&content)
+        };
+        assert_eq!(settings("  ").command, None);
+        assert_eq!(
+            settings("my-agent"),
+            ReviewExportSettings {
+                target: ReviewExportTargetKind::Auto,
+                command: Some(ReviewExportCommand {
+                    program: "my-agent".to_string(),
+                    args: Vec::new(),
+                    format: ReviewExportFormat::Json,
+                }),
+            }
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn test_command_receives_stdin_and_environment() {

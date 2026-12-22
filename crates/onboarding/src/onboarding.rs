@@ -294,7 +294,10 @@ impl Onboarding {
                 let step_number = step.index() + 1;
 
                 h_flex()
-                    .id(SharedString::from(format!("onboarding-step-{}", step.index())))
+                    .id(SharedString::from(format!(
+                        "onboarding-step-{}",
+                        step.index()
+                    )))
                     .cursor_pointer()
                     .gap_2()
                     .items_center()
@@ -363,14 +366,14 @@ impl Onboarding {
             .child(content)
             .with_animation(
                 (
-                    SharedString::from(format!("onboarding-step-content-{}", self.active_step.index())),
+                    SharedString::from(format!(
+                        "onboarding-step-content-{}",
+                        self.active_step.index()
+                    )),
                     self.transition_generation,
                 ),
                 Animation::new(Duration::from_millis(240)).with_easing(ease_out_quint()),
-                move |this, delta| {
-                    this.opacity(delta)
-                        .ml(px((1.0 - delta) * 18.0 * direction))
-                },
+                move |this, delta| this.opacity(delta).ml(px((1.0 - delta) * 18.0 * direction)),
             )
             .into_any_element()
     }

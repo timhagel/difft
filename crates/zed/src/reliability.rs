@@ -279,4 +279,3 @@ async fn upload_build_timings(_client: Arc<Client>) -> Result<()> {
 
     Ok(())
 }
-

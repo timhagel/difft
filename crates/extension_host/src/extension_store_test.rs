@@ -968,10 +968,12 @@ async fn test_extension_store_with_test_extension(cx: &mut TestAppContext) {
     }));
 
     let executor = cx.executor();
+    // On a clean checkout this downloads the WASI SDK and compiles the extension
+    // from scratch, which takes over a minute on GitHub's standard runners.
     await_or_timeout(
         &executor,
         "awaiting install_dev_extension",
-        60,
+        240,
         extension_store.update(cx, |store, cx| {
             store.install_dev_extension(test_extension_dir.clone(), cx)
         }),

@@ -7544,7 +7544,10 @@ mod tests {
             );
         });
         assert_item_labels(&pane, ["D*"], cx);
-        assert!(activated.get(), "an empty pane should activate the new item");
+        assert!(
+            activated.get(),
+            "an empty pane should activate the new item"
+        );
     }
 
     #[gpui::test]

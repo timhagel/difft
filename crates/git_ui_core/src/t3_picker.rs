@@ -127,6 +127,47 @@ fn flatten_projects(projects: Vec<T3Project>) -> Vec<Entry> {
     entries
 }
 
+/// Keeps a project whose title matches with all of its threads, and otherwise
+/// only its matching threads under their project row.
+fn filter_entries(entries: &[Entry], query: &str) -> Vec<Entry> {
+    let query = query.trim().to_lowercase();
+    let mut matches = Vec::new();
+    let mut index = 0;
+    while index < entries.len() {
+        let Entry::Project { title, .. } = &entries[index] else {
+            index += 1;
+            continue;
+        };
+        let project_matches = query.is_empty() || title.to_lowercase().contains(&query);
+        let thread_start = index + 1;
+        let mut thread_end = thread_start;
+        while matches!(entries.get(thread_end), Some(Entry::Thread(_))) {
+            thread_end += 1;
+        }
+        let matching_threads = entries[thread_start..thread_end]
+            .iter()
+            .filter(|entry| {
+                let Entry::Thread(thread) = entry else {
+                    return false;
+                };
+                project_matches
+                    || thread.title.to_lowercase().contains(&query)
+                    || thread
+                        .branch
+                        .as_ref()
+                        .is_some_and(|branch| branch.to_lowercase().contains(&query))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if project_matches || !matching_threads.is_empty() {
+            matches.push(entries[index].clone());
+            matches.extend(matching_threads);
+        }
+        index = thread_end;
+    }
+    matches
+}
+
 struct T3PickerDelegate {
     workspace: WeakEntity<Workspace>,
     current_path: Option<PathBuf>,
@@ -235,42 +276,7 @@ impl PickerDelegate for T3PickerDelegate {
         _window: &mut Window,
         _cx: &mut Context<Picker<Self>>,
     ) -> Task<()> {
-        let query = query.trim().to_lowercase();
-        let mut matches = Vec::new();
-        let mut index = 0;
-        while index < self.entries.len() {
-            let Entry::Project { title, .. } = &self.entries[index] else {
-                index += 1;
-                continue;
-            };
-            let project_matches = query.is_empty() || title.to_lowercase().contains(&query);
-            let thread_start = index + 1;
-            let mut thread_end = thread_start;
-            while matches!(self.entries.get(thread_end), Some(Entry::Thread(_))) {
-                thread_end += 1;
-            }
-            let matching_threads = self.entries[thread_start..thread_end]
-                .iter()
-                .filter(|entry| {
-                    let Entry::Thread(thread) = entry else {
-                        return false;
-                    };
-                    project_matches
-                        || thread.title.to_lowercase().contains(&query)
-                        || thread
-                            .branch
-                            .as_ref()
-                            .is_some_and(|branch| branch.to_lowercase().contains(&query))
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            if project_matches || !matching_threads.is_empty() {
-                matches.push(self.entries[index].clone());
-                matches.extend(matching_threads);
-            }
-            index = thread_end;
-        }
-
+        let matches = filter_entries(&self.entries, &query);
         self.selected_index = matches
             .iter()
             .position(|entry| matches!(entry, Entry::Thread(_)) && self.is_current(entry.path()))
@@ -373,5 +379,76 @@ impl PickerDelegate for T3PickerDelegate {
                 )
                 .into_any_element(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn thread(title: &str, branch: Option<&str>) -> T3ThreadEntry {
+        T3ThreadEntry {
+            thread_id: title.to_string(),
+            title: title.to_string(),
+            path: PathBuf::from("/work").join(title),
+            branch: branch.map(str::to_string),
+            has_worktree: true,
+        }
+    }
+
+    fn filtered_titles(query: &str) -> Vec<String> {
+        let entries = flatten_projects(vec![
+            T3Project {
+                title: "Difft".to_string(),
+                workspace_root: PathBuf::from("/difft"),
+                threads: vec![
+                    thread("Fix tests", Some("feature/stabilize")),
+                    thread("Review mode", None),
+                ],
+            },
+            T3Project {
+                title: "Empty".to_string(),
+                workspace_root: PathBuf::from("/empty"),
+                threads: Vec::new(),
+            },
+            T3Project {
+                title: "Website".to_string(),
+                workspace_root: PathBuf::from("/website"),
+                threads: vec![thread("Fix header", Some("main"))],
+            },
+        ]);
+        filter_entries(&entries, query)
+            .into_iter()
+            .map(|entry| match entry {
+                Entry::Project { title, .. } => title,
+                Entry::Thread(thread) => format!("- {}", thread.title),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_filter_keeps_threads_under_their_project() {
+        assert_eq!(
+            filtered_titles(" "),
+            [
+                "Difft",
+                "- Fix tests",
+                "- Review mode",
+                "Empty",
+                "Website",
+                "- Fix header"
+            ]
+        );
+        assert_eq!(
+            filtered_titles("fix"),
+            ["Difft", "- Fix tests", "Website", "- Fix header"]
+        );
+        assert_eq!(
+            filtered_titles("DIFFT"),
+            ["Difft", "- Fix tests", "- Review mode"]
+        );
+        assert_eq!(filtered_titles("stabilize"), ["Difft", "- Fix tests"]);
+        assert_eq!(filtered_titles("empty"), ["Empty"]);
+        assert!(filtered_titles("missing").is_empty());
     }
 }

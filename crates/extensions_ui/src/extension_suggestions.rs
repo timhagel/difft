@@ -566,13 +566,13 @@ mod tests {
     #[gpui::test]
     async fn test_suggestion_returns_after_failed_install(cx: &mut TestAppContext) {
         let app_state = init_test(cx);
-        // Fail the install before it unpacks the 404 body into the real `installed` directory.
-        app_state.fs.as_fake().set_remove_dir_error(
-            paths::extensions_dir()
-                .join("installed")
-                .join(EMMET_EXTENSION_ID),
-            "simulated install failure".into(),
-        );
+        // Fail the download: unpacking uses the real filesystem, so getting that far
+        // would make the result depend on the Difft data on this machine.
+        app_state
+            .client
+            .http_client()
+            .as_fake()
+            .replace_handler(|_, _| async { Err(anyhow::anyhow!("simulated download failure")) });
         cx.update(|cx| {
             ExtensionStore::global(cx).update(cx, |store, cx| {
                 store.install_latest_extension(Arc::from(EMMET_EXTENSION_ID), cx);

@@ -1315,7 +1315,9 @@ impl TitleBar {
                                     .w_full()
                                     .gap_1()
                                     .justify_between()
-                                    .child(Label::new("Restart to Update Difft").color(Color::Accent))
+                                    .child(
+                                        Label::new("Restart to Update Difft").color(Color::Accent),
+                                    )
                                     .child(
                                         Icon::new(IconName::Download)
                                             .size(IconSize::Small)

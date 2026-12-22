@@ -1689,8 +1689,10 @@ fn test_fold_action_multiple_line_breaks(cx: &mut TestAppContext) {
                     def b():
                         print(2)
 
+
                     def c():
                         print(3)
+
 
             "
             .unindent(),
@@ -1717,7 +1719,9 @@ fn test_fold_action_multiple_line_breaks(cx: &mut TestAppContext) {
 
                     def b():⋯
 
+
                     def c():⋯
+
 
             "
             .unindent(),
@@ -1728,6 +1732,7 @@ fn test_fold_action_multiple_line_breaks(cx: &mut TestAppContext) {
             editor.display_text(cx),
             "
                 class Foo:⋯
+
 
             "
             .unindent(),
@@ -1745,7 +1750,9 @@ fn test_fold_action_multiple_line_breaks(cx: &mut TestAppContext) {
 
                     def b():⋯
 
+
                     def c():⋯
+
 
             "
             .unindent(),
@@ -1944,6 +1951,7 @@ async fn test_fold_preserves_top_level_comments_between_python_classes(cx: &mut 
             def bar(self):
                 pass
 
+
         # SECTION SEPARATOR
 
         class Baz:
@@ -1957,6 +1965,7 @@ async fn test_fold_preserves_top_level_comments_between_python_classes(cx: &mut 
             editor.display_text(cx),
             indoc! {"
                 class Foo:⋯
+
 
                 # SECTION SEPARATOR
 
@@ -2001,7 +2010,9 @@ async fn test_fold_preserves_top_level_comments_between_rust_functions(cx: &mut 
             bar();
         }
 
+
         // SECTION SEPARATOR
+
 
         fn baz() {
             qux();ˇ
@@ -2016,7 +2027,9 @@ async fn test_fold_preserves_top_level_comments_between_rust_functions(cx: &mut 
                 fn foo() {⋯
                 }
 
+
                 // SECTION SEPARATOR
+
 
                 fn baz() {
                     qux();
@@ -2055,9 +2068,11 @@ async fn test_fold_terminates_at_top_level_multiline_string_between_python_class
             def bar(self):
                 pass
 
+
         """
         top-level docstring at zero indent
         """
+
 
         class Baz:
             def qux(self):
@@ -2071,9 +2086,11 @@ async fn test_fold_terminates_at_top_level_multiline_string_between_python_class
             indoc! {r#"
                 class Foo:⋯
 
+
                 """
                 top-level docstring at zero indent
                 """
+
 
                 class Baz:
                     def qux(self):
@@ -2099,6 +2116,7 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
                     def b():
                         print(2)
 
+
                 class Bar:
                     # World!
 
@@ -2107,6 +2125,7 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
 
                     def b():
                         print(2)
+
 
             "
             .unindent(),
@@ -2127,12 +2146,14 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
 
                     def b():⋯
 
+
                 class Bar:
                     # World!
 
                     def a():⋯
 
                     def b():⋯
+
 
             "
             .unindent(),
@@ -2144,7 +2165,9 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
             "
                 class Foo:⋯
 
+
                 class Bar:⋯
+
 
             "
             .unindent(),
@@ -2164,6 +2187,7 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
                     def b():
                         print(2)
 
+
                 class Bar:
                     # World!
 
@@ -2172,6 +2196,7 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
 
                     def b():
                         print(2)
+
 
             "
             .unindent(),
@@ -2192,6 +2217,7 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
                            def b():
                                p«riˇ»nt(2)
 
+
                        class Bar:
                            # World!
 
@@ -2200,6 +2226,7 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
 
                            def b():
                                print(2)»
+
 
                    "
             .unindent(),
@@ -2226,6 +2253,7 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
                     def b():
                         print(2)
 
+
                 class Bar:
                     # World!
 
@@ -2234,6 +2262,7 @@ fn test_fold_at_level(cx: &mut TestAppContext) {
 
                     def b():
                         print(2)
+
 
             "
             .unindent(),
@@ -17435,6 +17464,7 @@ async fn test_autoindent_selections(cx: &mut TestAppContext) {
                         // a
                         fn b(){}
 
+
                     }
                     fn c(){}
 
@@ -28493,6 +28523,7 @@ async fn test_go_to_hunk(executor: BackgroundExecutor, cx: &mut TestAppContext) 
         &r#"
         ˇuse some::modified;
 
+
         fn main() {
             println!("hello there");
 
@@ -28513,6 +28544,7 @@ async fn test_go_to_hunk(executor: BackgroundExecutor, cx: &mut TestAppContext) 
     cx.assert_editor_state(
         &r#"
         use some::modified;
+
 
         fn main() {
         ˇ    println!("hello there");
@@ -28551,6 +28583,7 @@ async fn test_go_to_hunk(executor: BackgroundExecutor, cx: &mut TestAppContext) 
         &r#"
         ˇuse some::modified;
 
+
         fn main() {
             println!("hello there");
 
@@ -28570,6 +28603,7 @@ async fn test_go_to_hunk(executor: BackgroundExecutor, cx: &mut TestAppContext) 
     cx.assert_editor_state(
         &r#"
         use some::modified;
+
 
         fn main() {
         ˇ    println!("hello there");
@@ -28592,6 +28626,7 @@ async fn test_go_to_hunk(executor: BackgroundExecutor, cx: &mut TestAppContext) 
     cx.assert_editor_state(
         &r#"
         ˇuse some::modified;
+
 
         fn main() {
             println!("hello there");
@@ -32229,6 +32264,7 @@ async fn test_toggle_selected_diff_hunks(executor: BackgroundExecutor, cx: &mut 
         r#"
           use some::modified;
 
+
           fn main() {
         -     println!("hello");
         + ˇ    println!("hello there");
@@ -32251,6 +32287,7 @@ async fn test_toggle_selected_diff_hunks(executor: BackgroundExecutor, cx: &mut 
         r#"
         - use some::mod;
         + ˇuse some::modified;
+
 
           fn main() {
         -     println!("hello");
@@ -33306,6 +33343,7 @@ async fn test_edits_around_expanded_deletion_hunks(
         const B: u32 = 42;
         const C: u32 = 42;
 
+
         fn main() {
             println!("hello");
 
@@ -33321,6 +33359,7 @@ async fn test_edits_around_expanded_deletion_hunks(
 
         ˇconst B: u32 = 42;
         const C: u32 = 42;
+
 
         fn main() {
             println!("hello");
@@ -33348,6 +33387,7 @@ async fn test_edits_around_expanded_deletion_hunks(
         ˇconst B: u32 = 42;
         const C: u32 = 42;
 
+
         fn main() {
             println!("hello");
 
@@ -33369,6 +33409,7 @@ async fn test_edits_around_expanded_deletion_hunks(
       - const A: u32 = 42;
       - const B: u32 = 42;
         ˇconst C: u32 = 42;
+
 
         fn main() {
             println!("hello");
@@ -33507,6 +33548,7 @@ async fn test_edit_after_expanded_modification_hunk(
         const C: u32 = 42;
         const D: u32 = 42;
 
+
         fn main() {
             println!("hello");
 
@@ -33523,6 +33565,7 @@ async fn test_edit_after_expanded_modification_hunk(
         const B: u32 = 42;
         const C: u32 = 43ˇ
         const D: u32 = 42;
+
 
         fn main() {
             println!("hello");
@@ -33550,6 +33593,7 @@ async fn test_edit_after_expanded_modification_hunk(
       + const C: u32 = 43ˇ
         const D: u32 = 42;
 
+
         fn main() {
             println!("hello");
 
@@ -33575,6 +33619,7 @@ async fn test_edit_after_expanded_modification_hunk(
       + new_line
       + ˇ
         const D: u32 = 42;
+
 
         fn main() {
             println!("hello");
@@ -34099,6 +34144,8 @@ async fn test_indent_guide_continuing_off_screen(cx: &mut TestAppContext) {
     let (buffer_id, mut cx) = setup_indent_guides_editor(
         &"
         block1
+
+
 
             block2
         "
@@ -35700,6 +35747,20 @@ async fn test_goto_definition_far_ranges_open_multibuffer(cx: &mut TestAppContex
             let _ = ˇtarget();
         }
         fn target_a() {}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
         fn target_b() {}
         "#
@@ -50369,6 +50430,7 @@ async fn test_toggle_markdown_block_quote(cx: &mut TestAppContext) {
     cx.assert_editor_state(indoc! {"
         «first
         second
+
 
         third
         fourthˇ»

@@ -7,6 +7,16 @@ cargo build -p difft
 ./target/debug/difft
 ```
 
+## Run the tests
+
+Install [cargo-nextest](https://nexte.st/docs/installation/pre-built-binaries/), then:
+
+```sh
+cargo nextest run --workspace --no-fail-fast
+```
+
+To run one crate's tests, replace `--workspace` with `-p git_ui`.
+
 ## Settings
 
 | | Path |
