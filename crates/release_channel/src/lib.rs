@@ -1,4 +1,4 @@
-//! Provides constructs for the Difft app version and release channel.
+//! Provides constructs for the Epact app version and release channel.
 
 #![deny(missing_docs)]
 
@@ -44,14 +44,14 @@ pub static RELEASE_CHANNEL: LazyLock<ReleaseChannel> =
 #[cfg(target_os = "windows")]
 pub fn app_identifier() -> &'static str {
     match *RELEASE_CHANNEL {
-        ReleaseChannel::Dev => "Difft-Dev",
-        ReleaseChannel::Nightly => "Difft-Nightly",
-        ReleaseChannel::Preview => "Difft-Preview",
-        ReleaseChannel::Stable => "Difft-Stable",
+        ReleaseChannel::Dev => "Epact-Dev",
+        ReleaseChannel::Nightly => "Epact-Nightly",
+        ReleaseChannel::Preview => "Epact-Preview",
+        ReleaseChannel::Stable => "Epact-Stable",
     }
 }
 
-/// The Git commit SHA that Difft was built at.
+/// The Git commit SHA that Epact was built at.
 #[derive(Clone, Eq, Debug, PartialEq)]
 pub struct AppCommitSha(String);
 
@@ -91,12 +91,12 @@ struct GlobalAppVersion(Version);
 
 impl Global for GlobalAppVersion {}
 
-/// The version of Difft.
+/// The version of Epact.
 pub struct AppVersion;
 
-/// The Zed release Difft is based on. Zed's servers match extension and remote
+/// The Zed release Epact is based on. Zed's servers match extension and remote
 /// server downloads against the app version, so [`AppVersion`] reports this
-/// instead of Difft's own version.
+/// instead of Epact's own version.
 pub const ZED_BASE_VERSION: &str = "1.32.0";
 
 impl AppVersion {
@@ -139,7 +139,7 @@ impl AppVersion {
     }
 }
 
-/// A Difft release channel.
+/// An Epact release channel.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
 pub enum ReleaseChannel {
     /// The development release channel.
@@ -210,10 +210,10 @@ impl ReleaseChannel {
     /// Returns the display name for this [`ReleaseChannel`].
     pub fn display_name(&self) -> &'static str {
         match self {
-            ReleaseChannel::Dev => "Difft Dev",
-            ReleaseChannel::Nightly => "Difft Nightly",
-            ReleaseChannel::Preview => "Difft Preview",
-            ReleaseChannel::Stable => "Difft",
+            ReleaseChannel::Dev => "Epact Dev",
+            ReleaseChannel::Nightly => "Epact Nightly",
+            ReleaseChannel::Preview => "Epact Preview",
+            ReleaseChannel::Stable => "Epact",
         }
     }
 
@@ -232,10 +232,10 @@ impl ReleaseChannel {
     /// This also has to match the bundle identifier on macOS.
     pub fn app_id(&self) -> &'static str {
         match self {
-            ReleaseChannel::Dev => "dev.difft.Difft-Dev",
-            ReleaseChannel::Nightly => "dev.difft.Difft-Nightly",
-            ReleaseChannel::Preview => "dev.difft.Difft-Preview",
-            ReleaseChannel::Stable => "dev.difft.Difft",
+            ReleaseChannel::Dev => "io.github.timhagel.Epact-Dev",
+            ReleaseChannel::Nightly => "io.github.timhagel.Epact-Nightly",
+            ReleaseChannel::Preview => "io.github.timhagel.Epact-Preview",
+            ReleaseChannel::Stable => "io.github.timhagel.Epact",
         }
     }
 

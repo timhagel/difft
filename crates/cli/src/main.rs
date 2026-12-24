@@ -31,7 +31,7 @@ use walkdir::WalkDir;
 
 use std::io::IsTerminal;
 
-const URL_PREFIX: [&'static str; 5] = ["difft://", "http://", "https://", "file://", "ssh://"];
+const URL_PREFIX: [&'static str; 5] = ["epact://", "http://", "https://", "file://", "ssh://"];
 
 struct Detect;
 
@@ -48,21 +48,21 @@ trait InstalledApp {
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "difft",
+    name = "epact",
     disable_version_flag = true,
-    before_help = "The Difft CLI binary.
-This CLI is a separate binary that invokes Difft.
+    before_help = "The Epact CLI binary.
+This CLI is a separate binary that invokes Epact.
 
 Examples:
-    `zed`
-          Simply opens Difft
-    `difft --foreground`
+    `epact`
+          Simply opens Epact
+    `epact --foreground`
           Runs in foreground (shows all logs)
-    `difft path-to-your-project`
-          Open your project in Difft
-    `difft -n path-to-file `
+    `epact path-to-your-project`
+          Open your project in Epact
+    `epact -n path-to-file `
           Open file/folder in a new window",
-    after_help = "To read from stdin, append '-', e.g. 'ps axf | difft -'"
+    after_help = "To read from stdin, append '-', e.g. 'ps axf | epact -'"
 )]
 struct Args {
     /// Wait for all of the given paths to be opened/closed before exiting.
@@ -79,7 +79,7 @@ struct Args {
     /// Reuse an existing window, replacing its workspace
     #[arg(short, long, overrides_with_all = ["add", "new", "existing", "classic"], hide = true)]
     reuse: bool,
-    /// Open in existing Difft window
+    /// Open in existing Epact window
     #[arg(short = 'e', long = "existing", overrides_with_all = ["add", "new", "reuse", "classic"])]
     existing: bool,
     /// Use the classic open behavior: new window for directories, reuse for files
@@ -87,33 +87,33 @@ struct Args {
     classic: bool,
     /// Sets a custom directory for all user data (e.g., database, extensions, logs).
     /// This overrides the default platform-specific data directory location:
-    #[cfg_attr(target_os = "macos", doc = "`~/Library/Application Support/Difft`.")]
-    #[cfg_attr(target_os = "windows", doc = "`%LOCALAPPDATA%\\Difft`.")]
+    #[cfg_attr(target_os = "macos", doc = "`~/Library/Application Support/Epact`.")]
+    #[cfg_attr(target_os = "windows", doc = "`%LOCALAPPDATA%\\Epact`.")]
     #[cfg_attr(
         not(any(target_os = "windows", target_os = "macos")),
-        doc = "`$XDG_DATA_HOME/difft`."
+        doc = "`$XDG_DATA_HOME/epact`."
     )]
     #[arg(long, value_name = "DIR", value_hint = clap::ValueHint::DirPath)]
     user_data_dir: Option<String>,
-    /// The paths to open in Difft (space-separated).
+    /// The paths to open in Epact (space-separated).
     ///
     /// Use `path:line:column` syntax to open a file at the given line and column.
     #[arg(trailing_var_arg = true, value_hint = clap::ValueHint::AnyPath)]
     paths_with_position: Vec<String>,
-    /// Print Difft's version and the app path.
+    /// Print Epact's version and the app path.
     #[arg(short, long)]
     version: bool,
-    /// Run difft in the foreground (useful for debugging)
+    /// Run epact in the foreground (useful for debugging)
     #[arg(long)]
     foreground: bool,
-    /// Custom path to Difft.app or the difft binary
+    /// Custom path to Epact.app or the epact binary
     #[arg(long)]
-    difft: Option<PathBuf>,
-    /// Run difft in dev-server mode
+    epact: Option<PathBuf>,
+    /// Run epact in dev-server mode
     #[arg(long)]
     dev_server_token: Option<String>,
     /// The username and WSL distribution to use when opening paths. If not specified,
-    /// Difft will attempt to open the paths directly.
+    /// Epact will attempt to open the paths directly.
     ///
     /// The username is optional, and if not specified, the default user for the distribution
     /// will be used.
@@ -124,11 +124,11 @@ struct Args {
     #[cfg(target_os = "windows")]
     #[arg(long, value_name = "USER@DISTRO")]
     wsl: Option<String>,
-    /// Not supported in Difft CLI, only supported on Difft binary
+    /// Not supported in Epact CLI, only supported on Epact binary
     /// Will attempt to give the correct command to run
     #[arg(long)]
     system_specs: bool,
-    /// Print a JSON snapshot of the running Difft's GPUI and platform state
+    /// Print a JSON snapshot of the running Epact's GPUI and platform state
     /// (windows, displays, frame scheduling, cursor), for debugging.
     #[arg(long)]
     debug_state: bool,
@@ -487,7 +487,7 @@ fn run() -> Result<()> {
     #[cfg(target_os = "linux")]
     let args = flatpak::set_bin_if_no_escape(args);
 
-    let app = Detect::detect(args.difft.as_deref()).context("Bundle detection")?;
+    let app = Detect::detect(args.epact.as_deref()).context("Bundle detection")?;
 
     if let Some(shell) = &args.completions {
         let file_path = std::env::current_exe()?;
@@ -511,7 +511,7 @@ fn run() -> Result<()> {
     if args.system_specs {
         let path = app.path();
         let msg = [
-            "The `--system-specs` argument is not supported in the Difft CLI, only on the Difft binary.",
+            "The `--system-specs` argument is not supported in the Epact CLI, only on the Epact binary.",
             "To retrieve the system specs on the command line, run the following command:",
             &format!("{} --system-specs", path.display()),
         ];
@@ -815,7 +815,7 @@ fn prompt_open_behavior() -> Option<cli::CliBehaviorSetting> {
     let blue = console::Style::new().blue();
     let items = [
         format!(
-            "Add to existing Difft window ({})",
+            "Add to existing Epact window ({})",
             blue.apply_to("zed --existing")
         ),
         format!("Open a new window ({})", blue.apply_to("zed --classic")),
@@ -824,7 +824,7 @@ fn prompt_open_behavior() -> Option<cli::CliBehaviorSetting> {
     let prompt = format!(
         "Configure default behavior for {}\n{}",
         blue.apply_to("zed <path>"),
-        console::style("You can change this later in Difft settings"),
+        console::style("You can change this later in Epact settings"),
     );
 
     let selection = dialoguer::Select::new()
@@ -871,9 +871,9 @@ mod linux {
                 // libexec is the standard, lib/zed is for Arch (and other non-libexec distros),
                 // ./zed is for the target directory in development builds.
                 let possible_locations = [
-                    "../libexec/difft-editor",
-                    "../lib/difft/difft-editor",
-                    "./difft",
+                    "../libexec/epact-editor",
+                    "../lib/epact/epact-editor",
+                    "./epact",
                 ];
                 possible_locations
                     .iter()
@@ -890,7 +890,7 @@ mod linux {
     impl InstalledApp for App {
         fn zed_version_string(&self) -> String {
             format!(
-                "Difft {}{}{} – {}",
+                "Epact {}{}{} – {}",
                 if *release_channel::RELEASE_CHANNEL_NAME == "stable" {
                     "".to_string()
                 } else {
@@ -993,7 +993,7 @@ mod flatpak {
         if !invocation_args.iter().any(|arg| arg == "--zed") {
             // Positional paths consume all following arguments, so launcher options must precede them.
             args.push("--zed".into());
-            args.push(flatpak_dir.join("libexec").join("difft-editor").into());
+            args.push(flatpak_dir.join("libexec").join("epact-editor").into());
         }
 
         args.extend_from_slice(invocation_args);
@@ -1028,7 +1028,7 @@ mod flatpak {
                 )
                 .into(),
             );
-            args.push(flatpak_dir.join("bin").join("difft").into());
+            args.push(flatpak_dir.join("bin").join("epact").into());
 
             let invocation_args = env::args_os().skip(1).collect::<Vec<_>>();
             args.extend(restart_cli_args(&flatpak_dir, &invocation_args));
@@ -1041,10 +1041,10 @@ mod flatpak {
 
     pub fn set_bin_if_no_escape(mut args: super::Args) -> super::Args {
         if env::var(NO_ESCAPE_ENV_NAME).is_ok()
-            && env::var("FLATPAK_ID").is_ok_and(|id| id.starts_with("dev.difft.Difft"))
-            && args.difft.is_none()
+            && env::var("FLATPAK_ID").is_ok_and(|id| id.starts_with("io.github.timhagel.Epact"))
+            && args.epact.is_none()
         {
-            args.difft = Some("/app/libexec/difft-editor".into());
+            args.epact = Some("/app/libexec/epact-editor".into());
             unsafe { env::set_var("ZED_UPDATE_EXPLANATION", "Please use flatpak to update zed") };
         }
         args
@@ -1056,7 +1056,7 @@ mod flatpak {
         }
 
         if let Ok(flatpak_id) = env::var("FLATPAK_ID") {
-            if !flatpak_id.starts_with("dev.difft.Difft") {
+            if !flatpak_id.starts_with("io.github.timhagel.Epact") {
                 return None;
             }
 
@@ -1102,10 +1102,10 @@ mod flatpak {
                 crate::Args::try_parse_from(std::iter::once(OsString::from("zed")).chain(args))
                     .unwrap();
 
-            assert_eq!(parsed.difft, Some(flatpak_dir.join("libexec/difft-editor")));
+            assert_eq!(parsed.epact, Some(flatpak_dir.join("libexec/epact-editor")));
             assert_eq!(parsed.paths_with_position, ["project"]);
 
-            let invocation_args = ["--difft".into(), "/custom/difft-editor".into()];
+            let invocation_args = ["--epact".into(), "/custom/epact-editor".into()];
             assert_eq!(
                 restart_cli_args(flatpak_dir, &invocation_args),
                 invocation_args
@@ -1153,7 +1153,7 @@ mod windows {
     impl InstalledApp for App {
         fn zed_version_string(&self) -> String {
             format!(
-                "Difft {}{}{} – {}",
+                "Epact {}{}{} – {}",
                 if *release_channel::RELEASE_CHANNEL_NAME == "stable" {
                     "".to_string()
                 } else {
@@ -1228,9 +1228,9 @@ mod windows {
                 // ../Zed.exe is the standard, lib/zed is for MSYS2, ./zed.exe is for the target
                 // directory in development builds.
                 let possible_locations = [
-                    "../Difft.exe",
-                    "../lib/difft/difft-editor.exe",
-                    "./difft.exe",
+                    "../Epact.exe",
+                    "../lib/epact/epact-editor.exe",
+                    "./epact.exe",
                 ];
                 possible_locations
                     .iter()
@@ -1330,7 +1330,7 @@ mod mac_os {
 
     impl InstalledApp for Bundle {
         fn zed_version_string(&self) -> String {
-            format!("Difft {} – {}", self.version(), self.path().display(),)
+            format!("Epact {} – {}", self.version(), self.path().display(),)
         }
 
         fn launch(&self, url: String, user_data_dir: Option<&str>) -> anyhow::Result<()> {
@@ -1407,7 +1407,7 @@ mod mac_os {
             user_data_dir: Option<&str>,
         ) -> io::Result<ExitStatus> {
             let path = match self {
-                Bundle::App { app_bundle, .. } => app_bundle.join("Contents/MacOS/difft"),
+                Bundle::App { app_bundle, .. } => app_bundle.join("Contents/MacOS/epact"),
                 Bundle::LocalPath { executable, .. } => executable.clone(),
             };
 
@@ -1421,7 +1421,7 @@ mod mac_os {
 
         fn path(&self) -> PathBuf {
             match self {
-                Bundle::App { app_bundle, .. } => app_bundle.join("Contents/MacOS/difft"),
+                Bundle::App { app_bundle, .. } => app_bundle.join("Contents/MacOS/epact"),
                 Bundle::LocalPath { executable, .. } => executable.clone(),
             }
         }

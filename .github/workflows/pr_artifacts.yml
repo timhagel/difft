@@ -48,7 +48,7 @@ jobs:
 
           TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "e2e"}
           CRATE_PACKAGE_NAMES = {
-              "zed": "difft",
+              "zed": "epact",
               "extension_api": "zed_extension_api",
           }
 
@@ -72,8 +72,8 @@ jobs:
               if len(parts) >= 2 and parts[0] == "crates":
                   crate_dir = parts[1]
                   return f"`crates/{crate_dir}`", CRATE_PACKAGE_NAMES.get(crate_dir, crate_dir)
-              if len(parts) >= 2 and parts[0] == "docs" and parts[1] == "difft":
-                  return "`docs/difft`", None
+              if len(parts) >= 2 and parts[0] == "docs" and parts[1] == "epact":
+                  return "`docs/epact`", None
               if len(parts) >= 2:
                   return f"`{parts[0]}`", None
               return "root", None

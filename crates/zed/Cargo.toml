@@ -1,11 +1,11 @@
 [package]
 description = "A fast native Git diff review tool."
 edition.workspace = true
-name = "difft"
+name = "epact"
 version = "0.1.0-alpha"
 publish.workspace = true
 license = "GPL-3.0-or-later"
-default-run = "difft"
+default-run = "epact"
 
 [lints]
 workspace = true
@@ -28,7 +28,7 @@ test-support = [
 ]
 
 [[bin]]
-name = "difft"
+name = "epact"
 path = "src/main.rs"
 
 [dependencies]
@@ -229,39 +229,39 @@ search = { workspace = true, features = ["test-support"] }
 
 [package.metadata.bundle-dev]
 icon = ["resources/app-icon-dev@2x.png", "resources/app-icon-dev.png"]
-identifier = "dev.difft.Difft-Dev"
-name = "Difft Dev"
+identifier = "io.github.timhagel.Epact-Dev"
+name = "Epact Dev"
 category = "Developer Tool"
 osx_minimum_system_version = "12.0"
 osx_info_plist_exts = ["resources/info/*"]
-osx_url_schemes = ["difft"]
+osx_url_schemes = ["epact"]
 
 [package.metadata.bundle-nightly]
 icon = ["resources/app-icon-nightly@2x.png", "resources/app-icon-nightly.png"]
-identifier = "dev.difft.Difft-Nightly"
-name = "Difft Nightly"
+identifier = "io.github.timhagel.Epact-Nightly"
+name = "Epact Nightly"
 category = "Developer Tool"
 osx_minimum_system_version = "12.0"
 osx_info_plist_exts = ["resources/info/*"]
-osx_url_schemes = ["difft"]
+osx_url_schemes = ["epact"]
 
 [package.metadata.bundle-preview]
 icon = ["resources/app-icon-preview@2x.png", "resources/app-icon-preview.png"]
-identifier = "dev.difft.Difft-Preview"
-name = "Difft Preview"
+identifier = "io.github.timhagel.Epact-Preview"
+name = "Epact Preview"
 category = "Developer Tool"
 osx_minimum_system_version = "12.0"
 osx_info_plist_exts = ["resources/info/*"]
-osx_url_schemes = ["difft"]
+osx_url_schemes = ["epact"]
 
 [package.metadata.bundle-stable]
 icon = ["resources/app-icon@2x.png", "resources/app-icon.png"]
-identifier = "dev.difft.Difft"
-name = "Difft"
+identifier = "io.github.timhagel.Epact"
+name = "Epact"
 category = "Developer Tool"
 osx_minimum_system_version = "12.0"
 osx_info_plist_exts = ["resources/info/*"]
-osx_url_schemes = ["difft"]
+osx_url_schemes = ["epact"]
 
 [package.metadata.cargo-shear]
 ignored = ["profiling", "tracing"]

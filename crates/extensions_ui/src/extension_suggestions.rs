@@ -567,7 +567,7 @@ mod tests {
     async fn test_suggestion_returns_after_failed_install(cx: &mut TestAppContext) {
         let app_state = init_test(cx);
         // Fail the download: unpacking uses the real filesystem, so getting that far
-        // would make the result depend on the Difft data on this machine.
+        // would make the result depend on the Epact data on this machine.
         app_state
             .client
             .http_client()

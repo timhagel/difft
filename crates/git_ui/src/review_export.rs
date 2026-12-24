@@ -356,7 +356,7 @@ fn format_review(
 }
 
 fn review_to_markdown(comments: &[ReviewCommentExport]) -> String {
-    let mut markdown = String::from("Review comments from Difft:\n");
+    let mut markdown = String::from("Review comments from Epact:\n");
     for comment in comments {
         markdown.push_str(&format!("\n### {}\n", markdown_location(comment)));
         if !comment.code_excerpt.is_empty() {
@@ -429,8 +429,8 @@ async fn deliver_review(
                 &program,
                 &args,
                 &[
-                    ("DIFFT_REPO_ROOT", &roots.repo_root),
-                    ("DIFFT_WORKTREE_ROOT", &roots.worktree_root),
+                    ("EPACT_REPO_ROOT", &roots.repo_root),
+                    ("EPACT_WORKTREE_ROOT", &roots.worktree_root),
                 ],
                 Some(&roots.worktree_root),
                 Some(&payload),
@@ -716,7 +716,7 @@ mod tests {
         ]);
         assert_eq!(
             markdown,
-            "Review comments from Difft:\n\
+            "Review comments from Epact:\n\
              \n### src/a.rs:3\n```\nlet a = 1;\n```\nRename this\n\
              \n### src/b.rs:10-12\nNeeds a test\n"
         );
@@ -868,7 +868,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let output_path = directory.path().join("out.txt");
         let script = format!(
-            "cat > '{}'; echo \"$DIFFT_REPO_ROOT|$DIFFT_WORKTREE_ROOT\" >> '{}'",
+            "cat > '{}'; echo \"$EPACT_REPO_ROOT|$EPACT_WORKTREE_ROOT\" >> '{}'",
             output_path.display(),
             output_path.display()
         );
@@ -876,8 +876,8 @@ mod tests {
             Path::new("/bin/sh"),
             &["-c", &script],
             &[
-                ("DIFFT_REPO_ROOT", Path::new("/repo")),
-                ("DIFFT_WORKTREE_ROOT", Path::new("/work")),
+                ("EPACT_REPO_ROOT", Path::new("/repo")),
+                ("EPACT_WORKTREE_ROOT", Path::new("/work")),
             ],
             Some(directory.path()),
             Some("payload\n"),

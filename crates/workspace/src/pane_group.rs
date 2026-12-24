@@ -376,11 +376,11 @@ impl PaneLeaderDecorator for PaneRenderContext<'_> {
                         }
                     }
                     ParticipantLocation::UnsharedProject => Some(Label::new(format!(
-                        "{} is viewing an unshared Difft project",
+                        "{} is viewing an unshared Epact project",
                         leader.user.username
                     ))),
                     ParticipantLocation::External => Some(Label::new(format!(
-                        "{} is viewing a window outside of Difft",
+                        "{} is viewing a window outside of Epact",
                         leader.user.username
                     ))),
                 };

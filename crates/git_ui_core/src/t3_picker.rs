@@ -1,6 +1,6 @@
 //! Optional T3 Code harness adapter for the review worktree switcher.
 //!
-//! When a T3 userdata database is present, Difft can list T3 projects and
+//! When a T3 userdata database is present, Epact can list T3 projects and
 //! threads and open the selected thread's worktree. This is one harness
 //! integration; without T3, the generic git worktree picker is used instead.
 
@@ -399,8 +399,8 @@ mod tests {
     fn filtered_titles(query: &str) -> Vec<String> {
         let entries = flatten_projects(vec![
             T3Project {
-                title: "Difft".to_string(),
-                workspace_root: PathBuf::from("/difft"),
+                title: "Epact".to_string(),
+                workspace_root: PathBuf::from("/epact"),
                 threads: vec![
                     thread("Fix tests", Some("feature/stabilize")),
                     thread("Review mode", None),
@@ -431,7 +431,7 @@ mod tests {
         assert_eq!(
             filtered_titles(" "),
             [
-                "Difft",
+                "Epact",
                 "- Fix tests",
                 "- Review mode",
                 "Empty",
@@ -441,13 +441,13 @@ mod tests {
         );
         assert_eq!(
             filtered_titles("fix"),
-            ["Difft", "- Fix tests", "Website", "- Fix header"]
+            ["Epact", "- Fix tests", "Website", "- Fix header"]
         );
         assert_eq!(
-            filtered_titles("DIFFT"),
-            ["Difft", "- Fix tests", "- Review mode"]
+            filtered_titles("EPACT"),
+            ["Epact", "- Fix tests", "- Review mode"]
         );
-        assert_eq!(filtered_titles("stabilize"), ["Difft", "- Fix tests"]);
+        assert_eq!(filtered_titles("stabilize"), ["Epact", "- Fix tests"]);
         assert_eq!(filtered_titles("empty"), ["Empty"]);
         assert!(filtered_titles("missing").is_empty());
     }

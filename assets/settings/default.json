@@ -1099,7 +1099,7 @@
     // - none: hide Send Review.
     "target": "auto",
     // Pipe the review to a program on stdin.
-    // DIFFT_REPO_ROOT and DIFFT_WORKTREE_ROOT are set; comments clear only on
+    // EPACT_REPO_ROOT and EPACT_WORKTREE_ROOT are set; comments clear only on
     // exit status 0.
     // Example: { "program": "my-agent", "args": ["review"], "format": "markdown" }
     // `format` can be "markdown" or "json".
@@ -1114,11 +1114,11 @@
     // - command: the configured CLI, run in the repository.
     "agent": "auto",
     // The prompt arrives on stdin. Write the review as JSON to the file
-    // named by DIFFT_REVIEW_OUTPUT.
+    // named by EPACT_REVIEW_OUTPUT.
     // Example: { "program": "claude", "args": ["-p"] }
     "command": null,
     // The review prompt. When null, "Edit Review Prompt" creates
-    // pr-review-prompt.md in the Difft config directory.
+    // pr-review-prompt.md in the Epact config directory.
     "prompt_file": null,
   },
   "git_panel": {

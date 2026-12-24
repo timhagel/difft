@@ -1,6 +1,6 @@
 //! Runs a review agent on a pull request and parses the comments it returns.
 //!
-//! The prompt is a user-editable template. Difft appends a fixed contract that
+//! The prompt is a user-editable template. Epact appends a fixed contract that
 //! says where the code is, how to number lines, and what JSON to return, so
 //! editing the template can't break how comments are placed.
 
@@ -22,7 +22,7 @@ This prompt is sent to the review agent when you click Start Review.
 Variables: {{number}}, {{title}}, {{body}}, {{author}}, {{url}},
 {{base_ref}}, {{head_ref}}, {{head_sha}}.
 
-To include one of your skills, write {{skill:name}} on its own line. Difft
+To include one of your skills, write {{skill:name}} on its own line. Epact
 replaces it with ~/.agents/skills/name/SKILL.md or ~/.claude/skills/name/SKILL.md.
 
 Comments like this one are not sent.
@@ -309,11 +309,11 @@ pub(crate) fn review_contract(
     agent: &ReviewAgent,
 ) -> String {
     let number = details.number;
-    let base = format!("refs/difft/pull/{number}/base");
-    let head = format!("refs/difft/pull/{number}/head");
+    let base = format!("refs/epact/pull/{number}/base");
+    let head = format!("refs/epact/pull/{number}/head");
     let mut contract = format!(
-        "\n\n---\n\nDifft instructions:\n\n\
-         - Don't post comments, reviews, or anything else to {forge_name}, and don't push or change any branch. Difft shows your review to the user, who decides what to send.\n\
+        "\n\n---\n\nEpact instructions:\n\n\
+         - Don't post comments, reviews, or anything else to {forge_name}, and don't push or change any branch. Epact shows your review to the user, who decides what to send.\n\
          - The pull request's base is `{base}` and its head is `{head}` ({head_sha}). See its changes with `git diff {base}...{head}`.\n",
         head_sha = details.head_sha,
     );
@@ -359,7 +359,7 @@ pub(crate) fn review_contract(
         }
         ReviewAgent::Command(_) => {
             contract.push_str(
-                "- Write your review as JSON to the file named by the `DIFFT_REVIEW_OUTPUT` environment variable. If you can't write files, print the JSON as your final message instead. It must match this schema:\n\n```json\n",
+                "- Write your review as JSON to the file named by the `EPACT_REVIEW_OUTPUT` environment variable. If you can't write files, print the JSON as your final message instead. It must match this schema:\n\n```json\n",
             );
             contract.push_str(OUTPUT_SCHEMA);
             contract.push_str("\n```\n");
@@ -534,8 +534,8 @@ pub(crate) async fn run_review(request: ReviewRequest) -> Result<AgentRun> {
                 Path::new(&command.program),
                 &args,
                 &[
-                    ("DIFFT_REVIEW_OUTPUT", output_path.as_path()),
-                    ("DIFFT_REVIEW_SCHEMA", schema_path.as_path()),
+                    ("EPACT_REVIEW_OUTPUT", output_path.as_path()),
+                    ("EPACT_REVIEW_SCHEMA", schema_path.as_path()),
                 ],
                 Some(Path::new(&repository_root)),
                 Some(&request.prompt),
@@ -711,10 +711,10 @@ mod tests {
                 args: Vec::new(),
             }),
         );
-        assert!(contract.contains("git diff refs/difft/pull/42/base...refs/difft/pull/42/head"));
+        assert!(contract.contains("git diff refs/epact/pull/42/base...refs/epact/pull/42/head"));
         assert!(contract.contains("  - src/lib.rs:5: Point on Some(5)\n"));
         assert!(!contract.contains("Some(9)"));
-        assert!(contract.contains("DIFFT_REVIEW_OUTPUT"));
+        assert!(contract.contains("EPACT_REVIEW_OUTPUT"));
     }
 
     #[cfg(unix)]
@@ -727,8 +727,8 @@ mod tests {
             "#!/bin/sh\n\
              prompt=$(cat)\n\
              case \"$prompt\" in *'#42'*) ;; *) exit 3 ;; esac\n\
-             test -f \"$DIFFT_REVIEW_SCHEMA\" || exit 4\n\
-             printf '{\"summary\":\"%s\",\"comments\":[]}' \"$(basename \"$PWD\")\" > \"$DIFFT_REVIEW_OUTPUT\"\n",
+             test -f \"$EPACT_REVIEW_SCHEMA\" || exit 4\n\
+             printf '{\"summary\":\"%s\",\"comments\":[]}' \"$(basename \"$PWD\")\" > \"$EPACT_REVIEW_OUTPUT\"\n",
         )
         .unwrap();
         std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))

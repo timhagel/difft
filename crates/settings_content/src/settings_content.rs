@@ -864,7 +864,7 @@ pub struct ReviewExportSettingsContent {
     /// Default: auto
     pub target: Option<ReviewExportTargetKind>,
     /// A program that receives the review on stdin.
-    /// Runs with `DIFFT_REPO_ROOT` and `DIFFT_WORKTREE_ROOT` set. Comments are
+    /// Runs with `EPACT_REPO_ROOT` and `EPACT_WORKTREE_ROOT` set. Comments are
     /// cleared only when the process exits with status 0.
     ///
     /// Default: null
@@ -885,12 +885,12 @@ pub struct PrReviewSettingsContent {
     /// Default: auto
     pub agent: Option<PrReviewAgentKind>,
     /// A program that receives the review prompt on stdin and writes its
-    /// review as JSON to the file named by `DIFFT_REVIEW_OUTPUT`.
+    /// review as JSON to the file named by `EPACT_REVIEW_OUTPUT`.
     ///
     /// Default: null
     pub command: Option<PrReviewCommandContent>,
     /// A file holding the review prompt. Leave unset to use the file that
-    /// "Edit Review Prompt" creates in the Difft config directory.
+    /// "Edit Review Prompt" creates in the Epact config directory.
     ///
     /// Default: null
     pub prompt_file: Option<String>,

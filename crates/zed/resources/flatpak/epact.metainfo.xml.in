@@ -6,12 +6,12 @@
 
     <name>$APP_NAME</name>
     <summary>Fast native Git diff review tool</summary>
-    <developer id="dev.difft">
-        <name translate="no">Difft</name>
+    <developer id="io.github.timhagel">
+        <name translate="no">Epact</name>
     </developer>
     <description>
         <p>
-            Difft is a fast, native Git diff review tool with inline review
+            Epact is a fast, native Git diff review tool with inline review
             comments, language server support, linting, and formatting.
         </p>
     </description>

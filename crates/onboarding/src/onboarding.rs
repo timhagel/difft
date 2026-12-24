@@ -426,9 +426,9 @@ impl Render for Onboarding {
                                 h_flex()
                                     .gap_4()
                                     .items_center()
-                                    .child(img("images/difft_logo.png").size(rems(2.5)).flex_none())
+                                    .child(img("images/epact_logo.png").size(rems(2.5)).flex_none())
                                     .child(
-                                        Headline::new("Welcome to Difft").size(HeadlineSize::Small),
+                                        Headline::new("Welcome to Epact").size(HeadlineSize::Small),
                                     ),
                             )
                             .child(match self.active_step {

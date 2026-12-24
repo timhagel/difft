@@ -200,7 +200,7 @@ pub fn os_version() -> String {
 impl Telemetry {
     pub fn new(
         clock: Arc<dyn SystemClock>,
-        // Kept so callers don't change; Difft never uploads telemetry.
+        // Kept so callers don't change; Epact never uploads telemetry.
         _client: Arc<HttpClientWithUrl>,
         cx: &mut App,
     ) -> Arc<Self> {
@@ -621,7 +621,7 @@ impl Telemetry {
         self.state.lock().is_staff
     }
 
-    /// Writes queued events to the local telemetry log. Difft never sends
+    /// Writes queued events to the local telemetry log. Epact never sends
     /// them anywhere.
     pub async fn flush_events_inner(self: &Arc<Self>) -> Result<()> {
         let mut state = self.state.lock();
