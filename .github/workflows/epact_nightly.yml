@@ -1,0 +1,198 @@
+name: Epact Nightly
+
+# Checks every 4 hours for new commits on main and publishes a signed nightly
+# build + Homebrew cask (`epact-nightly`) when main has moved. Can also be
+# triggered manually (with optional dry-run DMG build).
+on:
+  schedule:
+    - cron: "0 */4 * * *"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Sign, notarize, publish GitHub prerelease, and update Homebrew cask"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: epact-nightly
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.decide.outputs.should_build }}
+      should_publish: ${{ steps.decide.outputs.should_publish }}
+      version: ${{ steps.decide.outputs.version }}
+      tag: ${{ steps.decide.outputs.tag }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - name: Decide whether to build
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARIZATION_KEY: ${{ secrets.APPLE_NOTARIZATION_KEY }}
+          APPLE_NOTARIZATION_KEY_ID: ${{ secrets.APPLE_NOTARIZATION_KEY_ID }}
+          APPLE_NOTARIZATION_ISSUER_ID: ${{ secrets.APPLE_NOTARIZATION_ISSUER_ID }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          should_publish="true"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$INPUT_PUBLISH" != "true" ]]; then
+            should_publish="false"
+          fi
+
+          if [[ "$should_publish" == "true" ]]; then
+            missing=()
+            for name in MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD APPLE_NOTARIZATION_KEY \
+              APPLE_NOTARIZATION_KEY_ID APPLE_NOTARIZATION_ISSUER_ID HOMEBREW_TAP_TOKEN; do
+              if [[ -z "${!name}" ]]; then
+                missing+=("$name")
+              fi
+            done
+            if (( ${#missing[@]} > 0 )); then
+              if [[ "$EVENT_NAME" == "schedule" ]]; then
+                echo "::notice::Skipping scheduled nightly release until secrets are configured (missing: ${missing[*]})."
+                echo "should_build=false" >> "$GITHUB_OUTPUT"
+                echo "should_publish=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              else
+                echo "::error::Add missing repository secrets before publishing a nightly release: ${missing[*]}."
+                exit 1
+              fi
+            fi
+          fi
+
+          short_sha="${GITHUB_SHA:0:7}"
+          if [[ "$EVENT_NAME" == "schedule" ]]; then
+            last_release=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+              --jq '[.[] | select(.tag_name | startswith("epact-nightly-"))] | .[0] // empty')
+            if [[ -n "$last_release" ]]; then
+              last_tag=$(jq -r '.tag_name // ""' <<< "$last_release")
+              last_sha=$(jq -r '.target_commitish // ""' <<< "$last_release")
+              if [[ "$last_sha" == "$GITHUB_SHA" || "$last_tag" == *".${short_sha}" ]]; then
+                echo "::notice::No new commits on main since ${last_tag} (${short_sha}); skipping nightly build."
+                echo "should_build=false" >> "$GITHUB_OUTPUT"
+                echo "should_publish=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+          fi
+
+          crate_version=$(script/get-crate-version epact)
+          timestamp=$(date -u +%Y%m%d%H%M)
+          version="${crate_version}.${timestamp}.${short_sha}"
+          tag="epact-nightly-${version}"
+
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
+          echo "should_publish=${should_publish}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+  bundle:
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: macos-26
+    timeout-minutes: 360
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          selected_xcode="$(realpath "$(xcode-select -p)/../..")"
+          for xcode in /Applications/Xcode*.app; do
+            if [[ ! -L "$xcode" && "$(realpath "$xcode")" != "$selected_xcode" ]]; then
+              sudo rm -rf "$xcode"
+            fi
+          done
+          sudo rm -rf /Library/Developer/CoreSimulator ~/Library/Android
+          df -h /
+      - name: Install Metal toolchain
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Build Nightly DMG
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARIZATION_KEY: ${{ secrets.APPLE_NOTARIZATION_KEY }}
+          APPLE_NOTARIZATION_KEY_ID: ${{ secrets.APPLE_NOTARIZATION_KEY_ID }}
+          APPLE_NOTARIZATION_ISSUER_ID: ${{ secrets.APPLE_NOTARIZATION_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          printf nightly > crates/zed/RELEASE_CHANNEL
+          script/bundle-mac aarch64-apple-darwin
+      - name: Check Gatekeeper accepts the app
+        if: needs.check.outputs.should_publish == 'true'
+        run: |
+          set -euo pipefail
+          dmg=target/aarch64-apple-darwin/release/Epact-Nightly-aarch64.dmg
+          xcrun stapler validate "$dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/epact-nightly" "$dmg"
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/epact-nightly/Epact Nightly.app"
+          spctl --assess --type execute --verbose=4 "$RUNNER_TEMP/epact-nightly/Epact Nightly.app"
+          hdiutil detach "$RUNNER_TEMP/epact-nightly"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Epact-Nightly-aarch64.dmg
+          path: target/aarch64-apple-darwin/release/Epact-Nightly-aarch64.dmg
+          if-no-files-found: error
+
+  publish:
+    needs: [check, bundle]
+    if: needs.check.outputs.should_publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: Epact-Nightly-aarch64.dmg
+          path: dist
+      - name: Publish GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" dist/Epact-Nightly-aarch64.dmg \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "Epact Nightly $VERSION" \
+            --notes "Install with \`brew install --cask timhagel/tap/epact-nightly\`."
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          repository: timhagel/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-tap
+      - name: Update Homebrew nightly cask
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p homebrew-tap/Casks
+          script/generate-homebrew-cask --channel nightly "$VERSION" dist/Epact-Nightly-aarch64.dmg > homebrew-tap/Casks/epact-nightly.rb
+          cd homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/epact-nightly.rb
+          git commit -m "Update Epact Nightly to $VERSION"
+          git push

@@ -116,6 +116,9 @@ sed \
     "s/package.metadata.bundle-${channel}/package.metadata.bundle/" \
     Cargo.toml
 
+if [[ -z "${TERM:-}" || "${TERM}" == "dumb" ]]; then
+    export TERM=xterm-256color
+fi
 app_path=$(cargo bundle ${build_flag} --target $target_triple --select-workspace-root | xargs)
 
 mv Cargo.toml.backup Cargo.toml
@@ -268,7 +271,29 @@ function sign_app_binaries() {
     else
         dmg_target_directory="target/${target_triple}/${target_dir}"
         dmg_source_directory="${dmg_target_directory}/dmg"
-        dmg_file_path="${dmg_target_directory}/Epact-${arch_suffix}.dmg"
+        case "$channel" in
+            stable)
+                volname="Epact"
+                dmg_name="Epact-${arch_suffix}.dmg"
+                ;;
+            nightly)
+                volname="Epact Nightly"
+                dmg_name="Epact-Nightly-${arch_suffix}.dmg"
+                ;;
+            preview)
+                volname="Epact Preview"
+                dmg_name="Epact-Preview-${arch_suffix}.dmg"
+                ;;
+            dev)
+                volname="Epact Dev"
+                dmg_name="Epact-Dev-${arch_suffix}.dmg"
+                ;;
+            *)
+                echo "Unsupported release channel: $channel" >&2
+                exit 1
+                ;;
+        esac
+        dmg_file_path="${dmg_target_directory}/${dmg_name}"
         xcode_bin_dir_path="$(xcode-select -p)/usr/bin"
 
         rm -rf ${dmg_source_directory}
@@ -280,7 +305,7 @@ function sign_app_binaries() {
         ln -s /Applications ${dmg_source_directory}
 
         echo "Creating final DMG at ${dmg_file_path} using ${dmg_source_directory}"
-        hdiutil create -volname Epact -srcfolder "${dmg_source_directory}" -ov -format UDZO "${dmg_file_path}"
+        hdiutil create -volname "${volname}" -srcfolder "${dmg_source_directory}" -ov -format UDZO "${dmg_file_path}"
 
         # If someone runs this bundle script locally, a symlink will be placed in `dmg_source_directory`.
         # This symlink causes CPU issues with Zed if the Zed codebase is the project being worked on, so we simply remove it for now.
