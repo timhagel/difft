@@ -1,7 +1,7 @@
 //! Optional T3 Code harness adapter: read-only access to its thread database.
 //!
 //! T3 keeps orchestration state in `~/.t3/userdata/statev2.sqlite`. This module
-//! opens it read-only and treats failures as "no data" so Difft can fall back
+//! opens it read-only and treats failures as "no data" so Epact can fall back
 //! to a configured `review_export.command` or the generic worktree picker.
 
 use anyhow::Result;

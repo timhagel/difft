@@ -1171,13 +1171,13 @@ impl TitleBar {
             client::Status::UpgradeRequired => {
                 let auto_updater = auto_update::AutoUpdater::get(cx);
                 let label = match auto_updater.map(|auto_update| auto_update.read(cx).status()) {
-                    Some(AutoUpdateStatus::Updated { .. }) => "Restart Difft to Collaborate",
+                    Some(AutoUpdateStatus::Updated { .. }) => "Restart Epact to Collaborate",
                     Some(AutoUpdateStatus::Installing { .. })
                     | Some(AutoUpdateStatus::Downloading { .. })
                     | Some(AutoUpdateStatus::Checking) => "Updating...",
                     Some(AutoUpdateStatus::Idle)
                     | Some(AutoUpdateStatus::Errored { .. })
-                    | None => "Update Difft to Collaborate",
+                    | None => "Update Epact to Collaborate",
                 };
 
                 Some(
@@ -1316,7 +1316,7 @@ impl TitleBar {
                                     .gap_1()
                                     .justify_between()
                                     .child(
-                                        Label::new("Restart to Update Difft").color(Color::Accent),
+                                        Label::new("Restart to Update Epact").color(Color::Accent),
                                     )
                                     .child(
                                         Icon::new(IconName::Download)

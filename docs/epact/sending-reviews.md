@@ -6,7 +6,7 @@ To comment on a whole file, hover its header and click **Comment on File**. Thes
 
 ## Send to a program
 
-Difft writes the review to the program's stdin:
+Epact writes the review to the program's stdin:
 
 ```json
 "review_export": {
@@ -14,7 +14,7 @@ Difft writes the review to the program's stdin:
 }
 ```
 
-`format` is `markdown` or `json`. The program runs with `DIFFT_REPO_ROOT` and `DIFFT_WORKTREE_ROOT` set. Comments are cleared when it exits with status 0, and kept otherwise.
+`format` is `markdown` or `json`. The program runs with `EPACT_REPO_ROOT` and `EPACT_WORKTREE_ROOT` set. Comments are cleared when it exits with status 0, and kept otherwise.
 
 ## Choose where reviews go
 

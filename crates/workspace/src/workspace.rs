@@ -10011,7 +10011,7 @@ fn notify_if_database_failed(window: WindowHandle<MultiWorkspace>, cx: &mut Asyn
 impl WorkspaceError for db::FileDbFailure {
     fn primary_message(&self) -> SharedString {
         match self {
-            Self::NewerVersion => "A newer version of Difft changed the database.",
+            Self::NewerVersion => "A newer version of Epact changed the database.",
             Self::Other => "Failed to load the database file.",
         }
         .into()
@@ -10020,7 +10020,7 @@ impl WorkspaceError for db::FileDbFailure {
     fn secondary_message(&self) -> Option<SharedString> {
         match self {
             Self::NewerVersion => {
-                Some("Update Difft to restore your workspace; until then, nothing is saved.".into())
+                Some("Update Epact to restore your workspace; until then, nothing is saved.".into())
             }
             Self::Other => None,
         }
@@ -11306,7 +11306,7 @@ pub fn join_channel(
                         let detail: SharedString = match err.error_code() {
                             ErrorCode::SignedOut => "Please sign in to continue.".into(),
                             ErrorCode::UpgradeRequired => concat!(
-                                "You are running an unsupported version of Difft. ",
+                                "You are running an unsupported version of Epact. ",
                                 "Please update to continue."
                             )
                             .into(),
@@ -13798,7 +13798,7 @@ mod tests {
             });
         });
         cx.executor().run_until_parked();
-        assert_eq!(cx.window_title().as_deref(), Some("Difft — root1, root2"));
+        assert_eq!(cx.window_title().as_deref(), Some("Epact — root1, root2"));
 
         let item = cx.new(|cx| {
             TestItem::new(cx).with_project_items(&[TestProjectItem::new_in_worktree(
@@ -13815,7 +13815,7 @@ mod tests {
         let expected_file_path = path!("/root1/src/one.txt");
         assert_eq!(
             cx.window_title().as_deref(),
-            Some(format!("Difft — root1, root2 — one — {expected_file_path}").as_str())
+            Some(format!("Epact — root1, root2 — one — {expected_file_path}").as_str())
         );
     }
 

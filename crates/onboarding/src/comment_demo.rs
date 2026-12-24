@@ -1705,7 +1705,7 @@ fn format_sent_message(count: usize) -> SharedString {
 }
 
 fn format_comments_markdown(comments: &[DemoComment]) -> String {
-    let mut output = String::from("Review comments from Difft:\n");
+    let mut output = String::from("Review comments from Epact:\n");
     for comment in comments {
         if comment.start_line == comment.end_line {
             output.push_str(&format!(
@@ -1753,7 +1753,7 @@ mod tests {
         ]);
         assert_eq!(
             markdown,
-            "Review comments from Difft:\n\
+            "Review comments from Epact:\n\
              \n### src/auth.rs:11-13\n\
              Check the scheme is \"Bearer\" and reject empty tokens.\n\
              \n### src/auth.rs:14\n\

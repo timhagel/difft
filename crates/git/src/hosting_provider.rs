@@ -112,7 +112,7 @@ pub trait GitHostingProvider {
     /// Returns whether this provider supports avatars.
     fn supports_avatars(&self) -> bool;
 
-    /// Returns the API this provider speaks, if Difft can review pull
+    /// Returns the API this provider speaks, if Epact can review pull
     /// requests through it.
     fn forge_kind(&self) -> Option<ForgeKind> {
         None

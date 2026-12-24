@@ -1,10 +1,10 @@
-name: difft
-title: Difft
+name: epact
+title: Epact
 base: core26
 version: "$RELEASE_VERSION"
 summary: The editor for what's next
 description: |
-  Difft is a fast native Git diff review tool, built in Rust with a
+  Epact is a fast native Git diff review tool, built in Rust with a
   GPU-accelerated renderer.
 grade: "$SNAP_GRADE"
 confinement: classic
@@ -15,7 +15,7 @@ issues: https://github.com/timhagel/difft/issues
 contact: https://github.com/timhagel/difft/discussions
 
 parts:
-  difft:
+  epact:
     plugin: dump
     source: "$ZED_TARBALL"
 
@@ -65,9 +65,9 @@ parts:
       - -usr/share/man
 
 apps:
-  difft:
-    command: usr/bin/difft
-    common-id: dev.difft.Difft
+  epact:
+    command: usr/bin/epact
+    common-id: io.github.timhagel.Epact
     # Menu integration: snapcraft copies this into meta/gui, rewrites Exec to
     # the snap command and resolves the bare Icon=zed against the primed
     # hicolor icons; snapd then exports it to /var/lib/snapd/desktop/
@@ -75,8 +75,8 @@ apps:
     # release channel's app id.
     desktop: share/applications/$APP_ID.desktop
     environment:
-      DIFFT_BUNDLE_TYPE: snap
-      DIFFT_UPDATE_EXPLANATION: "Please use snap to update Difft."
+      EPACT_BUNDLE_TYPE: snap
+      EPACT_UPDATE_EXPLANATION: "Please use snap to update Epact."
       # snapcraft sets DF_1_NODEFLIB on all ELFs of the snap, which makes the
       # dynamic linker ignore /etc/ld.so.cache for them, and the Vulkan loader
       # dlopens ICD libraries by bare soname. Bundled sonames still resolve

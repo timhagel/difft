@@ -1,4 +1,4 @@
-name: Difft Tests
+name: Epact Tests
 
 # The inherited `run_tests` workflow only runs in Zed's own organizations, on
 # their private runners. This one runs on GitHub's standard runners.
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: difft-tests-${{ github.event.pull_request.number || github.sha }}
+  group: epact-tests-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:

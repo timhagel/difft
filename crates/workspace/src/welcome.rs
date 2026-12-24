@@ -29,7 +29,7 @@ pub struct OpenRecentProject {
 actions!(
     zed,
     [
-        /// Show the Difft welcome screen
+        /// Show the Epact welcome screen
         ShowWelcome
     ]
 );
@@ -397,9 +397,9 @@ impl Render for WelcomePage {
         };
 
         let welcome_label = if self.fallback_to_recent_projects {
-            "Welcome back to Difft"
+            "Welcome back to Epact"
         } else {
-            "Welcome to Difft"
+            "Welcome to Epact"
         };
 
         h_flex()
@@ -428,7 +428,7 @@ impl Render for WelcomePage {
                             .mb_4()
                             .gap_4()
                             .child(
-                                img("images/difft_logo.png")
+                                img("images/epact_logo.png")
                                     .size(rems_from_px(45_f32))
                                     .flex_none(),
                             )

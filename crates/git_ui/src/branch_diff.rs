@@ -1717,7 +1717,7 @@ mod tests {
         assert_eq!(count(cx), 0);
         assert_eq!(
             std::fs::read_to_string(&sent_review).unwrap(),
-            "Review comments from Difft:\n\n### a.txt (whole file)\nSplit this file\n\n\
+            "Review comments from Epact:\n\n### a.txt (whole file)\nSplit this file\n\n\
              ### a.txt:20\n```\nchanged\n```\nRename this\n"
         );
 

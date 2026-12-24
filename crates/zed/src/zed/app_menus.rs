@@ -66,10 +66,10 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
 
     vec![
         Menu {
-            name: "Difft".into(),
+            name: "Epact".into(),
             disabled: false,
             items: vec![
-                MenuItem::action("About Difft", zed_actions::About),
+                MenuItem::action("About Epact", zed_actions::About),
                 MenuItem::separator(),
                 MenuItem::submenu(Menu::new("Settings").items([
                     MenuItem::action("Open Settings", zed_actions::OpenSettings),
@@ -100,13 +100,13 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
                 MenuItem::action("Install CLI", install_cli::InstallCliBinary),
                 MenuItem::separator(),
                 #[cfg(target_os = "macos")]
-                MenuItem::action("Hide Difft", super::Hide),
+                MenuItem::action("Hide Epact", super::Hide),
                 #[cfg(target_os = "macos")]
                 MenuItem::action("Hide Others", super::HideOthers),
                 #[cfg(target_os = "macos")]
                 MenuItem::action("Show All", super::ShowAll),
                 MenuItem::separator(),
-                MenuItem::action("Quit Difft", Quit),
+                MenuItem::action("Quit Epact", Quit),
             ],
         },
         Menu {

@@ -103,8 +103,8 @@ pub(crate) fn askpass_delegate(
 /// `refs/remotes` so they never show up as branches or get pruned.
 fn pull_request_refs(number: u64) -> (String, String) {
     (
-        format!("refs/difft/pull/{number}/base"),
-        format!("refs/difft/pull/{number}/head"),
+        format!("refs/epact/pull/{number}/base"),
+        format!("refs/epact/pull/{number}/head"),
     )
 }
 

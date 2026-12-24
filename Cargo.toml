@@ -1001,7 +1001,7 @@ lto = "thin"
 codegen-units = 1
 
 [profile.release.package]
-difft = { codegen-units = 16 }
+epact = { codegen-units = 16 }
 
 [profile.release-fast]
 inherits = "release"
