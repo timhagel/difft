@@ -48,6 +48,10 @@ cargo build -p epact
 - [Sending reviews](./docs/epact/sending-reviews.md)
 - [T3 Code](./docs/epact/t3-code.md)
 
+## Donations
+
+Epact has no need for donations right now. If you want to give anyway, [donate to Zed](https://github.com/sponsors/zed-industries).
+
 ## License
 
 Epact is a modified version of [Zed](https://github.com/zed-industries/zed), forked in December 2026. The git history records every change. It keeps Zed's licenses: GPL-3.0-or-later ([LICENSE-GPL](./LICENSE-GPL)), with Apache-2.0 components ([LICENSE-APACHE](./LICENSE-APACHE)) where marked in each crate's `Cargo.toml`.

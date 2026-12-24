@@ -1,3 +1,2 @@
-# These are supported funding model platforms
-
-github: zed-industries
+# The Sponsor button can only show links, so the message lives in the README.
+custom: ["https://github.com/timhagel/epact#donations"]

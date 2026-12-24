@@ -2051,8 +2051,7 @@ struct Args {
     /// Prints system specs.
     ///
     /// Useful for submitting issues on GitHub when encountering a bug that
-    /// prevents Zed from starting, so you can't run `zed: copy system specs to
-    /// clipboard`
+    /// prevents Epact from starting.
     #[arg(long)]
     system_specs: bool,
 

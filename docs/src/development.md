@@ -130,7 +130,6 @@ While a trace is recording, open the command palette and run one of the followin
 
 ## Contributor links
 
-- [CONTRIBUTING.md](https://github.com/zed-industries/zed/blob/main/CONTRIBUTING.md)
+- [CONTRIBUTING.md](https://github.com/timhagel/epact/blob/main/CONTRIBUTING.md)
 - [Debugging Crashes](./development/debugging-crashes.md)
-- [Code of Conduct](https://zed.dev/code-of-conduct)
-- [Zed Contributor License](https://zed.dev/cla)
+- [Code of Conduct](https://github.com/timhagel/epact/blob/main/CODE_OF_CONDUCT.md)
