@@ -308,7 +308,7 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
                 MenuItem::action(
                     "Documentation",
                     super::OpenBrowser {
-                        url: "https://github.com/timhagel/difft".into(),
+                        url: "https://github.com/timhagel/epact".into(),
                     },
                 ),
             ],

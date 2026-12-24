@@ -9,10 +9,10 @@ description: |
 grade: "$SNAP_GRADE"
 confinement: classic
 compression: lzo
-website: https://github.com/timhagel/difft
-source-code: https://github.com/timhagel/difft
-issues: https://github.com/timhagel/difft/issues
-contact: https://github.com/timhagel/difft/discussions
+website: https://github.com/timhagel/epact
+source-code: https://github.com/timhagel/epact
+issues: https://github.com/timhagel/epact/issues
+contact: https://github.com/timhagel/epact/discussions
 
 parts:
   epact:
