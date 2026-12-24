@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+if [[ $# -ne 2 ]]; then
+    echo "Usage: ${0##*/} <version> <dmg>" >&2
+    exit 1
+fi
+
+version=$1
+sha256=$(shasum --algorithm 256 "$2" | cut -d ' ' -f 1)
+
+cat <<CASK
+cask "epact" do
+  version "${version}"
+  sha256 "${sha256}"
+
+  url "https://github.com/timhagel/difft/releases/download/epact-v#{version}/Epact-aarch64.dmg"
+  name "Epact"
+  desc "Diff reviewer with language servers"
+  homepage "https://github.com/timhagel/difft"
+
+  depends_on arch: :arm64
+  depends_on macos: :monterey
+
+  app "Epact.app"
+  binary "#{appdir}/Epact.app/Contents/MacOS/cli", target: "epact"
+
+  uninstall quit: "io.github.timhagel.Epact"
+
+  zap trash: [
+    "~/.config/epact",
+    "~/Library/Application Support/Epact",
+    "~/Library/Caches/io.github.timhagel.Epact",
+    "~/Library/Caches/Epact",
+    "~/Library/HTTPStorages/io.github.timhagel.Epact",
+    "~/Library/Logs/Epact",
+    "~/Library/Preferences/io.github.timhagel.Epact.plist",
+    "~/Library/Saved Application State/io.github.timhagel.Epact.savedState",
+  ]
+end
+CASK

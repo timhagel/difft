@@ -1,0 +1,135 @@
+name: Epact Release
+
+# The inherited `release` workflow only runs in Zed's own organizations. Tags are
+# prefixed because Zed's history already uses `v0.1.0` and similar.
+# A manual run builds the DMG without publishing it.
+on:
+  push:
+    tags: ["epact-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: epact-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bundle:
+    runs-on: macos-26
+    timeout-minutes: 360
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - name: Check tag and secrets
+        if: github.ref_type == 'tag'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARIZATION_KEY: ${{ secrets.APPLE_NOTARIZATION_KEY }}
+          APPLE_NOTARIZATION_KEY_ID: ${{ secrets.APPLE_NOTARIZATION_KEY_ID }}
+          APPLE_NOTARIZATION_ISSUER_ID: ${{ secrets.APPLE_NOTARIZATION_ISSUER_ID }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          expected="epact-v$(script/get-crate-version epact)"
+          if [[ "$GITHUB_REF_NAME" != "$expected" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the crate version; expected $expected."
+            exit 1
+          fi
+          for name in MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD APPLE_NOTARIZATION_KEY \
+            APPLE_NOTARIZATION_KEY_ID APPLE_NOTARIZATION_ISSUER_ID HOMEBREW_TAP_TOKEN; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Add the $name repository secret before releasing."
+              exit 1
+            fi
+          done
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          selected_xcode="$(realpath "$(xcode-select -p)/../..")"
+          for xcode in /Applications/Xcode*.app; do
+            if [[ ! -L "$xcode" && "$(realpath "$xcode")" != "$selected_xcode" ]]; then
+              sudo rm -rf "$xcode"
+            fi
+          done
+          sudo rm -rf /Library/Developer/CoreSimulator ~/Library/Android
+          df -h /
+      - name: Install Metal toolchain
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Build DMG
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARIZATION_KEY: ${{ secrets.APPLE_NOTARIZATION_KEY }}
+          APPLE_NOTARIZATION_KEY_ID: ${{ secrets.APPLE_NOTARIZATION_KEY_ID }}
+          APPLE_NOTARIZATION_ISSUER_ID: ${{ secrets.APPLE_NOTARIZATION_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          printf stable > crates/zed/RELEASE_CHANNEL
+          script/bundle-mac aarch64-apple-darwin
+      - name: Check Gatekeeper accepts the app
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          dmg=target/aarch64-apple-darwin/release/Epact-aarch64.dmg
+          xcrun stapler validate "$dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/epact" "$dmg"
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/epact/Epact.app"
+          spctl --assess --type execute --verbose=4 "$RUNNER_TEMP/epact/Epact.app"
+          hdiutil detach "$RUNNER_TEMP/epact"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Epact-aarch64.dmg
+          path: target/aarch64-apple-darwin/release/Epact-aarch64.dmg
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: bundle
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: Epact-aarch64.dmg
+          path: dist
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#epact-v}"
+          flags=()
+          if [[ "$version" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/Epact-aarch64.dmg \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Epact $version" \
+            --notes "Install with \`brew install --cask timhagel/tap/epact\`." "${flags[@]}"
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          repository: timhagel/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-tap
+      - name: Update Homebrew cask
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#epact-v}"
+          mkdir -p homebrew-tap/Casks
+          script/generate-homebrew-cask "$version" dist/Epact-aarch64.dmg > homebrew-tap/Casks/epact.rb
+          cd homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/epact.rb
+          git commit -m "Update Epact to $version"
+          git push
