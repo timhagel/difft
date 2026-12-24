@@ -27,8 +27,8 @@ Both install side by side in `/Applications`.
 `gh secret set` reads from stdin, so secret files don't need to be pasted:
 
 ```sh
-base64 -i certificate.p12 | gh secret set MACOS_CERTIFICATE --repo timhagel/difft
-gh secret set APPLE_NOTARIZATION_KEY --repo timhagel/difft < AuthKey.p8
+base64 -i certificate.p12 | gh secret set MACOS_CERTIFICATE --repo timhagel/epact
+gh secret set APPLE_NOTARIZATION_KEY --repo timhagel/epact < AuthKey.p8
 ```
 
 To test the build without publishing, run **Epact Release** manually, or run **Epact Nightly** manually with `publish` unchecked. The DMG is attached to the run.

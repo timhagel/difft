@@ -47,10 +47,10 @@ cask "${cask_token}" do
   version "${version}"
   sha256 "${sha256}"
 
-  url "https://github.com/timhagel/difft/releases/download/${tag_prefix}#{version}/${dmg_name}"
+  url "https://github.com/timhagel/epact/releases/download/${tag_prefix}#{version}/${dmg_name}"
   name "${app_name}"
   desc "Diff reviewer with language servers"
-  homepage "https://github.com/timhagel/difft"
+  homepage "https://github.com/timhagel/epact"
 
   depends_on arch: :arm64
   depends_on macos: :monterey
