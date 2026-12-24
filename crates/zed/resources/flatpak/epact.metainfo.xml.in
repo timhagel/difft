@@ -6,7 +6,7 @@
 
     <name>$APP_NAME</name>
     <summary>Fast native Git diff review tool</summary>
-    <developer id="io.github.timhagel">
+    <developer id="com.timhagel">
         <name translate="no">Epact</name>
     </developer>
     <description>

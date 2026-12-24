@@ -232,10 +232,10 @@ impl ReleaseChannel {
     /// This also has to match the bundle identifier on macOS.
     pub fn app_id(&self) -> &'static str {
         match self {
-            ReleaseChannel::Dev => "io.github.timhagel.Epact-Dev",
-            ReleaseChannel::Nightly => "io.github.timhagel.Epact-Nightly",
-            ReleaseChannel::Preview => "io.github.timhagel.Epact-Preview",
-            ReleaseChannel::Stable => "io.github.timhagel.Epact",
+            ReleaseChannel::Dev => "com.timhagel.Epact-Dev",
+            ReleaseChannel::Nightly => "com.timhagel.Epact-Nightly",
+            ReleaseChannel::Preview => "com.timhagel.Epact-Preview",
+            ReleaseChannel::Stable => "com.timhagel.Epact",
         }
     }
 

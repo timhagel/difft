@@ -223,16 +223,16 @@ export APP_ICON="epact"
 export APP_ARGS="%U"
 if [[ "$channel" == "preview" ]]; then
   export APP_NAME="Epact Preview"
-  APP_ID="io.github.timhagel.Epact-Preview"
+  APP_ID="com.timhagel.Epact-Preview"
 elif [[ "$channel" == "nightly" ]]; then
   export APP_NAME="Epact Nightly"
-  APP_ID="io.github.timhagel.Epact-Nightly"
+  APP_ID="com.timhagel.Epact-Nightly"
 elif [[ "$channel" == "dev" ]]; then
   export APP_NAME="Epact Devel"
-  APP_ID="io.github.timhagel.Epact-Dev"
+  APP_ID="com.timhagel.Epact-Dev"
 else
   export APP_NAME="Epact"
-  APP_ID="io.github.timhagel.Epact"
+  APP_ID="com.timhagel.Epact"
 fi
 
 mkdir -p "${zed_dir}/share/applications"

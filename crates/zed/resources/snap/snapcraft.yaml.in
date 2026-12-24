@@ -67,7 +67,7 @@ parts:
 apps:
   epact:
     command: usr/bin/epact
-    common-id: io.github.timhagel.Epact
+    common-id: com.timhagel.Epact
     # Menu integration: snapcraft copies this into meta/gui, rewrites Exec to
     # the snap command and resolves the bare Icon=zed against the primed
     # hicolor icons; snapd then exports it to /var/lib/snapd/desktop/
